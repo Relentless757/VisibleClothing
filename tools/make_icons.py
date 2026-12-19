@@ -44,6 +44,16 @@ def render(pack, only):
     sc.collection.objects.link(cam)
     sc.camera = cam
     cam.data.type = "ORTHO"
+    # every collection into the view layer the file opens on, in memory only (the file isn't saved): an object in an
+    # unticked collection doesn't render and has a stale world matrix (a pack's fitting.blend may open on a view layer
+    # with "Clothing Male" unticked, as the Ghillie one does)
+    def include(lc):
+        lc.exclude = False
+        for c in lc.children:
+            include(c)
+    for lc in bpy.context.view_layer.layer_collection.children:
+        include(lc)
+    bpy.context.view_layer.update()
     visible = set(o.name for o in bpy.context.view_layer.objects)
     shown = {o.name for o in bpy.data.objects if not o.hide_render}     # before the loop hides all but one item
     # Workbench's texture colors come from the material's ACTIVE image node: make it the base color's

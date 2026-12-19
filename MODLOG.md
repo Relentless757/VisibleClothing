@@ -47,3 +47,29 @@ Armor preview (`unity/Assets/VCPreview`, new; docs/MAKING_CLOTHING.md "Previewin
 - 2026-12-19 03:07 **Elisk's Armor Pack 1.0.2 (Ghillie 0.3.3) DEPLOYED to 3.5** (user: "Deploy it"). deploy.py
   md5-verified 30 files; installed folder identical to the build (Ghillie bundle d421f4c9). Backup of 1.0.1:
   `3.5\_backup_VisibleClothing_ElisksArmorPack\20261219_030704`. Untested in game (t14).
+- 2026-12-19 14:15 **Elisk's Armor Pack 1.0.3: the user's refits (RIOT 0.1.2, Ghillie 0.3.4), built, not
+  deployed.** The user refit the female RIOT outfit and helmet and the female (plus a little of the male) Ghillie suit
+  and hood in the packs' own fitting.blend files. Found: the RIOT file has "Male" and "Female" view layers and opens on
+  "Male", where "Clothing Female" is unticked (0.1.1 was the same). Objects outside that view layer read with an
+  identity world matrix, and the user had given the female helmet an origin and scale in Object mode, so the build
+  would have read the helmet at the world origin (at the feet in game). Fixed in
+  `tools/from_fitting_blend.py`: `include_all_collections()` ticks every collection back in, in memory only, and
+  prints which were unticked. `packs/GhillieArmor/scripts/make_jute.py` now restores unticked collections before it
+  saves. Ghillie jute remade (`--cards-only`, seed 1, densities unchanged; female hood 646 -> 564 cards because the
+  hood is 13% smaller). Checks: built helmet heights right for both sexes; jute normals face out 98-99%; the
+  combined XML replays identically to the four packs; Unity preview stills (female RIOT, female + male Ghillie) clean.
+- 2026-12-19 14:40 Opus review of 1.0.3: FIT TO DEPLOY. It checked: helmet heights in the build JSON and in both
+  bundles (UnityPy); bundle md5s the same in the pack dists and the combined mod (RIOT 50d45a88, Ghillie 9c075141);
+  versions agree everywhere; the deploy dry run passes (30 files). Fixed after the review:
+  - `from_fitting_blend.py` also puts in collections and objects disabled in viewports, and stops if an object still
+    isn't evaluated (`evaluated()`);
+  - `make_jute.py` records and restores unticked collections at every depth;
+  - `make_icons.py` ticks collections in by itself (the Ghillie file now opens with "Clothing Male" unticked, so it
+    would have skipped all four Ghillie icons);
+  - `jute_cards.Garment` refuses a garment that isn't evaluated;
+  - the RIOT trap description (two view layers, identity matrix) and the Ghillie hood-in-head numbers corrected.
+  Regression check: from_fitting_blend with the new code (VC_FIT_OUT to scratch) on RIOT, Ghillie, Military and
+  SWAT gives all 32 garment JSONs identical to build/out, so the built dists stand as reviewed.
+- 2026-12-19 14:52 **Elisk's Armor Pack 1.0.3 (RIOT 0.1.2, Ghillie 0.3.4) DEPLOYED to 3.5** (user: "Deploy").
+  deploy.py md5-verified 30 files; installed folder identical to the build. Backup of 1.0.2:
+  `3.5\_backup_VisibleClothing_ElisksArmorPack\20261219_145254`. Untested in game.

@@ -293,6 +293,47 @@ def cloth_faces(ob, me, cl):
     return dict(face_flag=flag.tolist(), cloth_free=fr.tolist())
 
 
+def include_all_collections():
+    """Put every collection and object into the view layer the file opens on, in memory only (the fitting file is
+    never saved). Blender doesn't evaluate an object outside that view layer: an unticked collection, or a collection
+    or object disabled in viewports (the monitor icon). Such an object reads with an identity world matrix and without
+    its modifiers. RIOT 0.1.2: the pack's fitting.blend has a "Male" and a "Female" view layer, and opens on "Male",
+    where "Clothing Female" is unticked. That never mattered while every garment's transform was the identity. Then
+    the user gave the female helmet an origin and a scale, and the build read it at the world origin (at the feet in
+    game)."""
+    off = []
+
+    def walk(lc):
+        if lc.exclude:
+            off.append(lc.collection.name)
+            lc.exclude = False
+        for c in lc.children:
+            walk(c)
+    for lc in bpy.context.view_layer.layer_collection.children:
+        walk(lc)
+    for c in bpy.data.collections:
+        if c.hide_viewport:
+            off.append(c.name + " (disabled in viewports)")
+            c.hide_viewport = False
+    for ob in bpy.data.objects:
+        if ob.hide_viewport:
+            off.append(ob.name + " (disabled in viewports)")
+            ob.hide_viewport = False
+    bpy.context.view_layer.update()
+    if off:
+        print(f"  left out of the view layer in the file, put in for the build: {', '.join(off)}")
+
+
+def evaluated(ob, dg):
+    """The object as the view layer evaluates it. Stops the build when it isn't evaluated (its collection isn't in
+    the scene at all): its world matrix and modifiers would be wrong."""
+    ev = ob.evaluated_get(dg)
+    if not ev.is_evaluated:
+        raise SystemExit(f"{ob.name}: not in the scene's view layer (is its collection linked to the scene?), "
+                         f"so its position can't be read")
+    return ev
+
+
 def grab(collection, only):
     """Pull mesh data out of the fitting file before it is closed."""
     got = {}
@@ -316,7 +357,7 @@ def grab(collection, only):
             print(f"  {name}: several objects, using {got[name]['obj'] if ob.hide_get() else ob.name} (visible)")
             if ob.hide_get():
                 continue
-        ev = ob.evaluated_get(dg)
+        ev = evaluated(ob, dg)
         me = ev.to_mesh()
         me.transform(FROM_BLEND @ ob.matrix_world)
         me.calc_loop_triangles()
@@ -352,7 +393,7 @@ def grab(collection, only):
 def grab_jute(ob, dg):
     """An <Item>_Jute object (tools/jute_cards.py): cards in world space with their anchors (attribute vc_anchor, the
     garment point under each vertex, world space) and the atlas texture."""
-    ev = ob.evaluated_get(dg)
+    ev = evaluated(ob, dg)
     me = ev.to_mesh()
     an = me.attributes.get("vc_anchor")
     if an is None or an.domain != "POINT":
@@ -599,6 +640,7 @@ def main():
     raw = "--raw" in argv
     only = [a for a in argv if not a.startswith("--")]
     bpy.ops.wm.open_mainfile(filepath=FIT)
+    include_all_collections()
     os.makedirs(OUT, exist_ok=True)
     males, females = grab("Clothing Male", only), grab("Clothing Female", only)
     for item in [i for i in males if i not in fit.CFG]:

@@ -138,6 +138,9 @@ class Garment:
     def __init__(self, ob, group):
         dg = bpy.context.evaluated_depsgraph_get()
         ev = ob.evaluated_get(dg)
+        if not ev.is_evaluated:      # unticked collection or disabled in viewports: identity matrix, no modifiers
+            raise RuntimeError(f"{ob.name} isn't in the view layer (its collection is unticked, or it is disabled in "
+                               f"viewports): tick it in and try again")
         me = ev.to_mesh()
         me.calc_loop_triangles()
         mw = ob.matrix_world
