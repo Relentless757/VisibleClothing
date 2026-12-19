@@ -15,8 +15,9 @@ For every object in "Clothing Male" (optionally only the named items):
   - cloth (pack item "cloth": {"group", "freedom", "max_distance"}): the faces in the vertex group become a Unity
     Cloth child mesh, each vertex free to move freedom x max_distance (0 = pinned); see cloth_faces()
   - jute: an object <Item>_Jute next to the garment (tools/jute_cards.py: strand cards over a ghillie garment) becomes
-    the item's "jute" part, an alpha-cut child mesh. Each card vertex follows its anchor (the garment point under it):
-    that point's skin weights, its clean-up moves and the female offset. Turn off its render icon to build without it.
+    the item's "jute" part, an alpha-cut child mesh. Each card vertex follows its anchor (the nearest garment vertex on
+    the outer wall, facing away from the body): that vertex's skin weights, its clean-up moves and the female offset,
+    lit with the outer wall's mean normal there (see jute_part). Turn off its render icon to build without it.
 Writes _work/out/<Item>_{male,female}.json + <Item>.png, then run tools/pack_unity.py and the Unity build.
 """
 import sys, os, json, shutil, math
@@ -35,6 +36,8 @@ spec.loader.exec_module(gg)
 FIT = vb.vc_pack.FIT_BLEND
 OUT = os.environ.get("VC_FIT_OUT", vb.vc_pack.OUT)   # VC_FIT_OUT: write elsewhere (dry run)
 FROM_BLEND = Matrix.Rotation(math.pi, 4, "Z")
+JUTE_OUTER_REACH = 0.03     # m: a jute anchor takes the nearest garment vertex facing out within this distance
+JUTE_NORMAL_RADIUS = 0.025  # m: jute is lit with the mean normal of the garment's outer wall within this distance
 # hand fits sit closer than the automatic fit's margins
 GAP = {"outfit": 0.004, "shirt": 0.004, "pants": 0.004, "head": 0.005, "hands": 0.0015, "feet": 0.002}
 
@@ -385,24 +388,60 @@ def grab_jute(ob, dg):
     return dict(V=V, A=A, tris=tris, uvs=uvs, img=img, obj=ob.name)
 
 
-def jute_part(item, J, g, pre, w):
-    """The jute cards as an exported part: every vertex takes its anchor's garment vertex (nearest, in the garment as
-    read) for skin weights, follows that vertex's clean-up move, and is lit with the garment's normal there (a fuzzy
-    layer, not flat strips). Also returns the anchor vertex per card vertex (female derivation)."""
+def jute_part(item, J, g, pre, w, surf, reg):
+    """The jute cards as an exported part: every vertex takes its anchor's garment vertex (nearest outer-wall vertex,
+    in the garment as read) for skin weights, follows that vertex's clean-up move, and is lit with the garment's
+    outer-wall normal there, averaged over JUTE_NORMAL_RADIUS (a fuzzy layer, not flat strips). Also returns the
+    anchor vertex per card vertex (female derivation).
+
+    surf / reg: the body surface the garment was fitted to and each garment vertex's body region; the body's smooth
+    normal at the nearest point of the vertex's own region (a sleeve is judged by the arm, not the torso next to it)
+    tells which way is out. A garment like the ghillie suit is a closed shell with thickness: its inner wall (normals
+    toward the body) lies only ~6 mm under the outer one, so the plain nearest vertex was often on the inner wall and
+    ~40% of the jute was lit from inside, flipping from row to row along a strand (black under screen-space AO such as
+    Torch's GTAO). Only vertices whose normal faces away from the body can be anchors; where none is within
+    JUTE_OUTER_REACH, the nearest vertex's normal is turned to face away from the body. The average smooths out a
+    lumpy outer wall (the hood's), whose single-vertex normals still tilted rows against each other."""
     from mathutils.kdtree import KDTree
-    kd = KDTree(len(pre))
+
+    def body_normal(i):
+        r = surf.nearest(pre[i], {reg[i]}) if reg is not None else None
+        return (r if r is not None else surf.nearest(pre[i]))[1]
+
+    Ng = np.array([v.normal[:] for v in g.data.vertices])
+    BN = np.array([body_normal(i) for i in range(len(pre))])
+    out = np.einsum("ij,ij->i", Ng, BN) > 0.0
+    kd_all = KDTree(len(pre))
     for i, v in enumerate(pre):
-        kd.insert(v, i)
-    kd.balance()
+        kd_all.insert(v, i)
+    kd_all.balance()
+    oi = np.where(out)[0]
+    kd_out = KDTree(max(len(oi), 1))
+    for i in oi:
+        kd_out.insert(pre[i], int(i))
+    kd_out.balance()
     A = np.asarray(J["A"], float)
-    ai = np.array([kd.find(a)[1] for a in A])
+    ai, flip, fell = np.zeros(len(A), int), np.ones(len(A)), np.zeros(len(A), bool)
+    for k, a in enumerate(A):
+        hit = kd_out.find(a) if len(oi) else (None, None, None)
+        if hit[1] is not None and hit[2] <= JUTE_OUTER_REACH:
+            ai[k] = hit[1]
+        else:   # no outer-wall vertex near (an open, single-layer edge): face the nearest one away from the body
+            i = kd_all.find(a)[1]
+            ai[k], fell[k] = i, True
+            flip[k] = 1.0 if Ng[i] @ BN[i] >= 0 else -1.0
     G = vb.verts_np(g)
     D = (G - pre)[ai]
     V, A = np.asarray(J["V"], float) + D, A + D
-    N = np.array([g.data.vertices[i].normal[:] for i in ai])
-    if np.mean(np.einsum("ij,ij->i", N, V - A)) < 0:   # the garment's normals face in: the cards are outside
-        N = -N
+    smooth = {}
+    for i in set(ai[~fell].tolist()):   # mean outer-wall normal around each anchor vertex
+        near = [j for _, j, _ in kd_out.find_range(pre[i], JUTE_NORMAL_RADIUS)]
+        m = Ng[near].sum(0) if near else Ng[i]
+        smooth[i] = m if np.linalg.norm(m) > 1e-6 else Ng[i]
+    N = np.array([smooth[i] if not f else Ng[i] * s for i, f, s in zip(ai, fell, flip)])
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    print(f"  {item}: {len(oi)}/{len(pre)} garment verts face out; jute card verts on them "
+          f"{100 * np.mean(~fell):.1f}%, {int(fell.sum())} without one near ({int((flip < 0).sum())} turned outward)")
     uv = np.zeros((len(V), 2))
     for t, us in zip(J["tris"], J["uvs"]):
         for vi, u in zip(t, us):
@@ -530,7 +569,7 @@ def process(item, male, female, raw):
         parts_out = gg.export_parts(g, w, tex, c)
         jai = None
         if d.get("jute"):
-            jp, jai = jute_part(item, d["jute"], g, pre, w)
+            jp, jai = jute_part(item, d["jute"], g, pre, w, surf, reg)
             parts_out.append(jp)
             print(f"  {item} {sex}: jute {len(jp['verts'])} verts, {len(jp['tris'])} tris")
         json.dump(dict(item=item, sex=sex, parts=parts_out), open(os.path.join(OUT, f"{item}_{sex}.json"), "w"))
