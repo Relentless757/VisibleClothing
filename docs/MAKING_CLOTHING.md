@@ -303,6 +303,10 @@ of jute from an alpha-cut atlas, combed over the fitted garment like hair. Make 
 | Density group | `Jute` | vertex group that scales the density (missing = everywhere) |
 | Atlas | `fitting/textures/jute_ghillie_us.png` | the strand texture (`python tools/jute_texture.py <out.png>`, `--seed`, `--palette`) |
 
+Cards root only on the garment's outer wall (the side facing away from the body), and a strand walked along the
+garment snaps back to that wall, so no row ends up inside a garment that is a closed shell with thickness. Before
+this (cards made before 2026-12-19) about 30% of a Tripo suit's rows could sit 2 cm under its surface.
+
 What the build does with it (`tools/from_fitting_blend.py`, `pack_unity.py`, Unity's `BuildClothing`): the cards
 become the item's `jute` part. Every card vertex takes the skin weights of the garment point under it (the
 `vc_anchor` attribute the generator stores), so the jute bends with the suit; the female fit moves each card with its
@@ -389,6 +393,46 @@ garment, whose inward copy shows the inner wall there; don't run it on a single-
 
 Blender's own Decimate opens holes, crosses UV islands and crushes small parts, so don't use it on a textured
 garment.
+
+### Previewing armor in Unity
+
+After a build, **Visible Clothing > Preview Armor** in the Unity project (`unity/`) puts the built items on the
+game's body and plays them, so you can check the fit, the hidden skin and the jute before you deploy.
+
+1. Open `unity/` in the same Unity editor the build uses (2022.3). The preview needs a build of the base mod or a
+   pack first (for the skeleton in `Assets/VC/Data`) and the extracted body and heads in `_work/`
+   (`body_male.json`, `body_female.json`, `heads/`).
+2. **Visible Clothing > Preview Armor**: pick Male or Female and a head, and tick the items (each pack's items are
+   listed under its name; **Wear all** ticks a whole set). **Open preview and play** makes a scene of its own,
+   `Assets/VC/Preview/ArmorPreview.unity` (Unity asks about the scene you had open first), and starts Play mode.
+3. In Play mode: hold the right mouse button to orbit, the middle button to pan, scroll to zoom, `F` to frame. The
+   panel on the left picks the motion (still, turn, walk, run, crouch, crouch walk, jump), its speed and how far the
+   arms hang. It also turns on or off the jute swing (the mod's own spring code), the jute itself, and a
+   screen-space AO like Torch's GTAO (strength, radius, AO only). It sets the sun, and takes each item on or off.
+4. **Render stills to previews/** writes front, back, left, run and crouch images, without and with the AO, to
+   `previews/` (not in Git) without entering Play mode. From a shell, with the project closed in the editor (and
+   without `-nographics`):
+   ```
+   Unity.exe -batchmode -quit -projectPath unity -executeMethod VCPreview.ArmorPreviewWindow.RenderBatch
+     -vcSex male -vcWear "Assets/VC/Packs/VisibleClothing_GhillieArmor|GhillieOutfit;Assets/VC/Packs/..."
+     [-vcOut <absolute folder>] [-vcTag name] [-vcHead male_white01] [-vcCloseups] [-vcFlipJute]
+   ```
+   Without `-vcOut` the images go to the repo's `previews/`. A relative `-vcOut` counts from `unity/`, not the repo.
+   The body meshes it makes are kept and made again when `_work/` or the skeleton changes.
+
+What it shows, and what it doesn't:
+- The items are the built prefabs. The hidden skin comes from the built `items.xml` (`VisibleClothingSkin` and
+  `Excludes`). The jute swing is a copy of the DLL's own code (`Assets/VCPreview/Runtime/JuteSprings.cs`, cut from
+  `src/VisibleClothing.cs`): the window warns when the DLL's code has changed, and **Refresh swing code** copies it
+  again. Keep `JuteSprings` and `JuteSpringRig` free of game types (`Log`, `GameManager`, entities...): the preview
+  can't compile them, and a compile error stops every Unity build of the project, the pack builds too. The button
+  refuses such code.
+- The materials are Unity's Standard shader, not the game's character shader, and the body has no textures, so
+  colors are close but not exact. The motions are simple poses set on the bones, not the game's animations.
+- **Test: flip jute normals** (under the AO) turns every jute normal toward the body, the fault that made Ghillie
+  0.3.1's jute go black under Torch's GTAO. With the AO on, the jute should only go dark with the test on.
+
+Everything it makes (meshes, materials, the scene) goes under `unity/Assets/VC/Preview`: game data, out of Git.
 
 ## C. Your own Unity pipeline: the conventions
 

@@ -162,9 +162,23 @@ class Garment:
         sample = np.linspace(0, len(self.V) - 1, min(400, len(self.V))).astype(int)
         agree = np.mean([np.dot(self.N[i], outward(self.V[i])) for i in sample])
         self.flip = -1.0 if agree < 0 else 1.0
+        # the outer wall: a garment with thickness (the ghillie suit, a closed shell) also has an inner wall a few mm
+        # under the outer one, its normals toward the body. A strand walked onto it was lifted toward the body and
+        # buried in the suit (0.3.x: ~30% of the suit's rows, ~2 cm deep), so strands only ever follow the outer wall:
+        # triangles whose smooth normal points away from the nearest bone (as the density group in make_jute.py).
+        tn = (self.N[self.T].sum(1)) * self.flip
+        tc = self.V[self.T].mean(1)
+        self.outer = np.array([np.dot(n, outward(c)) > 0.0 for n, c in zip(tn, tc)])
+        if not self.outer.any():
+            self.outer[:] = True
+        self.T_out = self.T[self.outer]
+        self.bvh_out = BVHTree.FromPolygons([tuple(v) for v in self.V], self.T_out.tolist(), all_triangles=True)
 
     def bary(self, p, ti):
-        a, b, c = self.V[self.T[ti]]
+        return self._bary(p, *self.V[self.T[ti]])
+
+    @staticmethod
+    def _bary(p, a, b, c):
         v0, v1, v2 = b - a, c - a, p - a
         d00, d01, d11 = v0 @ v0, v0 @ v1, v1 @ v1
         d20, d21 = v2 @ v0, v2 @ v1
@@ -176,11 +190,12 @@ class Garment:
         return np.clip(np.array((1 - v - w, v, w)), 0, 1)
 
     def at(self, p):
-        """Nearest garment point to p: (point, outward smooth normal, density weight)."""
-        loc, _, ti, _ = self.bvh.find_nearest(Vector(p))
+        """Nearest point of the garment's outer wall to p: (point, outward smooth normal, density weight)."""
+        loc, _, ti, _ = self.bvh_out.find_nearest(Vector(p))
         loc = np.array(loc)
-        bc = self.bary(loc, ti)
-        idx = self.T[ti]
+        idx = self.T_out[ti]
+        a, b, c = self.V[idx]
+        bc = self._bary(loc, a, b, c)
         n = _unit((self.N[idx] * bc[:, None]).sum(0)) * self.flip
         return loc, n, float(self.W[idx] @ bc)
 
@@ -195,8 +210,8 @@ def make_cards(ob, opts=None):
     o = dict(DEFAULTS, **(opts or {}))
     rng = np.random.default_rng(int(o["seed"]))
     G = Garment(ob, o["group"])
-    # roots: area-weighted over the triangles, times the density group
-    tw = G.area * (G.W[G.T].mean(1) if G.has_group else 1.0)
+    # roots: area-weighted over the outer wall's triangles, times the density group
+    tw = G.area * G.outer * (G.W[G.T].mean(1) if G.has_group else 1.0)
     total = float(tw.sum())
     count = int(round(o["density"] * total))
     if count <= 0:
