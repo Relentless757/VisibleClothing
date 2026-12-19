@@ -535,3 +535,35 @@ Turning the camera would also reset the buff."
   files; installed folders identical to the build (DLL 8a5dcca7, bundle cddd3d90). Backups:
   `3.5\_backup_VisibleClothing\20261219_004851` (1.6.0), `3.5\_backup_VisibleClothing_GhillieArmor\20261219_004852`
   (0.3.0). Untested in game (t11).
+
+## 2026-12-19: the four armor sets as one mod; repos
+
+User: "Commit and push Visible Clothing and the armor packs to Git". This repo is public and keeps `packs/` out, so I
+asked where the packs go; user: "New plan. Push Visible Clothing, merge the individual armor packs into one, then
+push the combined pack as a private repo."
+
+- Visible Clothing 1.6.1 committed and pushed: `2c5ab10` on branch `vc-1.6.1`, merged into `main` as `3b248b3`.
+- `tools/combine_packs.py` (new): builds `packs/dist/VisibleClothing_ElisksArmorPack/` ("Elisk's Armor Pack
+  (Visible Clothing)" 1.0.0) from `packs/combined.json` and the four built packs (Ghillie, Military, RIOT, SWAT, in
+  their old load order). XML: one `<configs>` per file with each pack's patches in order; Localization.csv merged
+  (a key in two packs stops it); bundles and icons copied unchanged; ModInfo.xml written last.
+- Check: lxml replay of the four separate packs' patches vs the combined mod's on the 3.5 configs: all 7 XML files
+  identical (c14n), 0 xpath misses; 48 localization rows identical; 20 Resources/UIAtlases files byte-identical. So in
+  game the combined mod is the same content as the four installed packs.
+- `tools/deploy.py`: target `packs` (a folder with combined.json) checks each member like a single pack, refuses if a
+  member was rebuilt after the combine, and on `--go` moves the separately installed members to
+  `_backup_<member>\<timestamp>` (put back if a later rename fails). Every target: refused if another installed mod
+  already carries one of its bundles. Tested on a fake install: dry run, install, reinstall, a single pack refused
+  while the combined mod is in, a failed final rename (all four put back), Visible Clothing 1.6.0 refused.
+- The pack sources are their own private repo, `packs/` itself: https://github.com/Relentless757/ElisksArmorPack
+  (`871da75`). `fitting.blend` files are in Git LFS (RIOT's is 132 MB); builds, `.blend1` and
+  `fitting.before_*.blend` stay local. Not deployed: 3.5 still has the four separate packs.
+- Opus 5.5 review: DEPLOYABLE WITH NOTES. Fixed: deploy.py puts every moved folder back even when one rename fails
+  and says what is left where (backup folders are made inside the try); refuses when combined.json changed after the
+  combine, or when the combined mod's bundles and icons don't match its members' (md5), since deploying moves the
+  separate members aside; refuses two targets of one command that carry the same bundle. combine_packs.py reads
+  Localization.csv as CSV (quoted line breaks, blank lines, quoted keys) and takes the Visible Clothing version for
+  its README from deploy.py's own checks (combined.json's `requires_vc` dropped). Load order: harmless (every pack
+  xpath targets vanilla nodes; only SoD2Wardrobe moves relative to SWAT, sharing just loot/trader lists). All tests
+  rerun, plus the new failure cases.
+- `References/` (the SWAT concept images) is git-ignored here now, so it can't be published by accident.

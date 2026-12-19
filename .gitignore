@@ -34,6 +34,8 @@ __pycache__/
 fitting/textures/
 
 # --- clothing packs: models, fitting files and builds stay local ---
+# (packs/ is its own private repo, Relentless757/ElisksArmorPack; References/ = the packs' concept images)
+References/
 examples/*/models/
 examples/*/build/
 examples/*/dist/

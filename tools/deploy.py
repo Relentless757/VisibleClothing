@@ -1,10 +1,14 @@
 r"""Install the base mod or a built clothing pack into a 7DTD test install. Run only after the user says "deploy".
 
-python tools/deploy.py <base | packs/<Pack>> [...] [--to 3.5|3.4]          dry run (default 3.5, the newest game)
-python tools/deploy.py <base | packs/<Pack>> [...] [--to 3.5|3.4] --go     copies, in the order given
+python tools/deploy.py <base | packs/<Pack> | packs> [...] [--to 3.5|3.4]          dry run (default 3.5)
+python tools/deploy.py <base | packs/<Pack> | packs> [...] [--to 3.5|3.4] --go     copies, in the order given
 
   base           Mod/VisibleClothing (DLL, ModInfo, Config, Resources)
   packs/<Pack>   the pack's dist/<name> from `bash tools/vcpack.sh build packs/<Pack>`
+  packs          a folder with a combined.json: its dist/<name> from `python tools/combine_packs.py packs`, several
+                 packs as one mod. Each member pack gets its own checks below, and the combine must be newer than
+                 every member's build. The member packs installed as separate mods are moved aside to
+                 <install>\_backup_<member>\<timestamp> in the same run (left in, every item would be defined twice).
 
 Every target is checked before anything is copied:
 - refuses while a 7DaysToDie.exe / 7DaysToDie_EAC.exe / 7DaysToDieServer.exe from that install is running (checked
@@ -18,10 +22,12 @@ Every target is checked before anything is copied:
   swing bones still and have no camouflage; 1.6.1 for the camouflage: 1.6.0 hides a player who is being chased and
   one who looks around, which the pack's text says it doesn't), counting a base install given earlier in the same
   command;
+- refuses a mod whose bundle another installed mod already carries (a pack that is already part of a combined mod,
+  or the other way round), other than the members a combined mod replaces;
 - refuses if the game drive has less free space than everything plus MARGIN (a full disk mid-copy = a half install).
 Each mod is copied to <install>\_deploy_<name>_<timestamp> first (same drive, outside Mods) and md5-checked there; only
 then is the installed copy renamed to <install>\_backup_<name>\<timestamp> and the new one renamed into Mods. Renames
-only (os.rename never falls back to copy + delete): if one fails, the old copy is put back and the run stops.
+only (os.rename never falls back to copy + delete): if one fails, the old copies are put back and the run stops.
 """
 import hashlib, json, os, re, shutil, subprocess, sys, time
 
@@ -68,13 +74,43 @@ def version(modinfo):
 
 
 def stage(target):
-    """(name, staged folder, needs VC version or None) after the staleness checks."""
+    """(name, staged folder, needs VC version or None, separate mods it replaces) after the staleness checks."""
     if target == "base":
         st = os.path.join(ROOT, "Mod", "VisibleClothing")
         dll, src = os.path.join(st, "VisibleClothing.dll"), os.path.join(ROOT, "src", "VisibleClothing.cs")
         if os.path.getmtime(src) > os.path.getmtime(dll):
             sys.exit("ABORT: src/VisibleClothing.cs is newer than the DLL: cd src && dotnet build -c Release")
-        return "VisibleClothing", st, None
+        return "VisibleClothing", st, None, []
+    combined = os.path.join(ROOT, target, "combined.json")
+    if os.path.isfile(combined):
+        cfg = json.load(open(combined, encoding="utf-8"))
+        members = [stage(os.path.join(target, p)) for p in cfg["packs"]]
+        st = os.path.join(ROOT, target, "dist", cfg["name"])
+        mi = os.path.join(st, "ModInfo.xml")
+        if not os.path.isfile(mi):
+            sys.exit(f"ABORT: nothing combined in {st} (python tools/combine_packs.py {target})")
+        stale = [f for _, mst, _, _ in members for d, _, fs in os.walk(mst) for f in fs
+                 if os.path.getmtime(os.path.join(d, f)) > os.path.getmtime(mi)]
+        if os.path.getmtime(combined) > os.path.getmtime(mi):
+            stale.append("combined.json")
+        if stale:   # a member was rebuilt (or the list changed) after the combine: the combined mod is out of date
+            sys.exit(f"ABORT: changed after the combine ({', '.join(stale[:3])}): python tools/combine_packs.py {target}")
+        # every member's bundle and icons must be in the combined mod as they are in the member, and nothing else:
+        # deploying moves the separate members aside, so a member missing from the combine would vanish from the game
+        want = {}
+        for _, mst, _, _ in members:
+            for d, _, fs in os.walk(mst):
+                for f in fs:
+                    rel = os.path.relpath(os.path.join(d, f), mst)
+                    if rel.split(os.sep)[0] in ("Resources", "UIAtlases"):
+                        want[rel] = os.path.join(d, f)
+        have = {os.path.relpath(os.path.join(d, f), st) for d, _, fs in os.walk(st) for f in fs
+                if os.path.relpath(os.path.join(d, f), st).split(os.sep)[0] in ("Resources", "UIAtlases")}
+        wrong = sorted(set(want) ^ have) or [r for r in sorted(want) if md5(want[r]) != md5(os.path.join(st, r))]
+        if wrong:
+            sys.exit(f"ABORT: the combined mod doesn't match its packs ({', '.join(wrong[:3])}): "
+                     f"python tools/combine_packs.py {target}")
+        return cfg["name"], st, max(m[2] for m in members), [m[0] for m in members]
     pack = os.path.join(ROOT, target)
     dist = os.path.join(pack, "dist")
     names = [n for n in os.listdir(dist)] if os.path.isdir(dist) else []
@@ -105,7 +141,7 @@ def stage(target):
         need = max(need, JUTE_VC)
     if camo:
         need = max(need, CAMO_VC)
-    return name, st, need
+    return name, st, need, []
 
 
 def main():
@@ -125,7 +161,22 @@ def main():
         sys.exit(f"ABORT: the {ver} game is running (or a game whose folder can't be read): " + mine[0])
     vc = version(os.path.join(game, "Mods", "VisibleClothing", "ModInfo.xml"))
     need_total = 0
-    for name, st, needs in plan:
+    mods = os.path.join(game, "Mods")
+    carried = {}   # bundle -> target of this command that installs it
+    for name, st, needs, replaces in plan:
+        res = os.path.join(st, "Resources")
+        bundles = [f for f in os.listdir(res) if f.endswith(".unity3d")] if os.path.isdir(res) else []
+        for b in bundles:
+            if b in carried:
+                sys.exit(f"ABORT: {carried[b]} and {name} both carry {b}: give only one of them")
+            carried[b] = name
+        for other in (sorted(os.listdir(mods)) if os.path.isdir(mods) else []):
+            if other == name or other in replaces:
+                continue
+            clash = [b for b in bundles if os.path.isfile(os.path.join(mods, other, "Resources", b))]
+            if clash:
+                sys.exit(f"ABORT: {other} in {ver} already carries {clash[0]}: {name} would define its items twice "
+                         "(deploy that mod instead, or take it out first)")
         if needs is None:
             vc = version(os.path.join(st, "ModInfo.xml"))   # installing base first counts for the packs after it
         elif vc is None or vc < needs:
@@ -137,6 +188,9 @@ def main():
         print(f"{name}: {len(files)} files -> {os.path.join(game, 'Mods', name)}"
               + (f" (replaces {'.'.join(map(str, version(os.path.join(game, 'Mods', name, 'ModInfo.xml')) or ())) or 'a copy'})"
                  if os.path.isdir(os.path.join(game, "Mods", name)) else " (new)"))
+        old = [r for r in replaces if os.path.isdir(os.path.join(mods, r))]
+        if old:
+            print(f"{name}: replaces the separate mods {', '.join(old)} (each moved to <install>\\_backup_<its name>)")
     free = shutil.disk_usage(game).free
     print(f"needs {need_total / 2**20:.1f} MB; free on the game drive: {free / 2**20:.0f} MB")
     if free < need_total + MARGIN:   # a copy that runs out of space leaves a half-installed mod
@@ -145,7 +199,7 @@ def main():
     if not go:
         print("dry run: add --go to install")
         return
-    for name, st, _ in plan:
+    for name, st, _, replaces in plan:
         dest = os.path.join(game, "Mods", name)
         ts = time.strftime("%Y%m%d_%H%M%S")
         files = [os.path.relpath(os.path.join(d, f), st) for d, _, fs in os.walk(st) for f in fs]
@@ -154,21 +208,45 @@ def main():
         bad = [f for f in files if md5(os.path.join(st, f)) != md5(os.path.join(tmp, f))]
         if bad:
             sys.exit(f"MD5 MISMATCH in {name} (installed copy untouched; partial copy left in {tmp}): " + ", ".join(bad))
-        bk = None
+        moved = []   # (installed path, backup path), put back in reverse if a later step fails
+
+        def fail(why):
+            """Put every moved folder back (trying all of them), then stop with where everything is."""
+            stuck = []
+            for a, b in reversed(moved):
+                try:
+                    os.rename(b, a)
+                except OSError as e:
+                    stuck.append(f"{a} is still at {b} ({e})")
+            state = ("everything is back as it was" if not stuck else
+                     "NOT everything could be put back, move these by hand before playing: " + "; ".join(stuck))
+            sys.exit(f"ABORT: {why}; {state}. New copy left in {tmp}")
+
+        for r in replaces:   # the separate mods a combined mod replaces
+            rd = os.path.join(game, "Mods", r)
+            if not os.path.isdir(rd):
+                continue
+            rbk = os.path.join(game, "_backup_" + r, ts)
+            try:
+                os.makedirs(os.path.dirname(rbk), exist_ok=True)
+                os.rename(rd, rbk)
+            except OSError as e:
+                fail(f"could not move {r} aside ({e})")
+            moved.append((rd, rbk))
+            print(f"{name}: moved the separate mod {r} to {rbk}")
         if os.path.isdir(dest):
             bk = os.path.join(game, "_backup_" + name, ts)
-            os.makedirs(os.path.dirname(bk), exist_ok=True)
             try:
+                os.makedirs(os.path.dirname(bk), exist_ok=True)
                 os.rename(dest, bk)
             except OSError as e:
-                sys.exit(f"ABORT: could not move the installed {name} aside ({e}); it is untouched. New copy left in {tmp}")
+                fail(f"could not move the installed {name} aside ({e})")
+            moved.append((dest, bk))
             print(f"{name}: backed up the installed copy to {bk}")
         try:
             os.rename(tmp, dest)
         except OSError as e:
-            if bk:
-                os.rename(bk, dest)
-            sys.exit(f"ABORT: could not move the new {name} into Mods ({e}); the old copy is back. New copy left in {tmp}")
+            fail(f"could not move the new {name} into Mods ({e})")
         print(f"{name}: deployed {len(files)} files, md5 verified")
 
 

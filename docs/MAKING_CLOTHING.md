@@ -107,6 +107,12 @@ All commands run in **Git Bash** from the repository folder, with the game close
 4. **Install and test**: `bash tools/vcpack.sh install packs/MyPack` (or add `--install` to `build`). New items are in
    the creative menu; give them recipes / loot with your own XML in `packs/MyPack/Config/` (copied into the mod).
 5. Optional checks without the game: `tools/pose_test.py` (posed renders: fist, arms up, stride, ...).
+6. Optional, several packs as one mod: write `packs/combined.json` (`name`, `display_name`, `author`, `version`,
+   `description`, and `packs`: the pack folders in the order the game loaded them as separate mods),
+   build each pack, then `python tools/combine_packs.py packs`. It writes `packs/dist/<name>/` with every pack's XML
+   patches in that order, one Localization.csv, and every pack's bundle and icons unchanged (items keep pointing at
+   `#@modfolder:Resources/<pack bundle>`). `python tools/deploy.py packs --go` installs it and moves the separately
+   installed packs aside; deploy.py refuses a single pack while a combined mod carrying its bundle is installed.
 
 Without `--raw` the build also: pushes cloth out of the skin, keeps layering (shirts over the head and their pants,
 pants over boots and shoes, shirt sleeves over every glove, `under` garments pulled under), closes slits between separate shirt panels, and adds

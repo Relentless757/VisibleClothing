@@ -1,0 +1,166 @@
+"""Merge several built Visible Clothing packs into one mod.
+
+    python tools/combine_packs.py <dir>
+
+<dir>/combined.json says what to make:
+    {"name": "VisibleClothing_X", "display_name": "...", "author": "...", "version": "1.0.0",
+     "description": "...", "packs": ["PackA", "PackB"]}
+"packs" are pack folders relative to <dir>, in the order the game loaded them as separate mods (alphabetical by
+folder name), so the merged patches apply in the same order as before. Build each pack first
+(bash tools/vcpack.sh build <dir>/<pack>); its dist/<mod>/ is read as it is, after tools/deploy.py's checks for a
+single pack (a stale build stops the combine), which also give the Visible Clothing version the README names.
+
+Output, <dir>/dist/<name>/:
+- Config/*.xml: one <configs> per file name, holding every pack's patches in pack order;
+- Config/Localization.csv: one header, every pack's records (read as CSV: a quoted field may hold a line break;
+  blank lines dropped; a key in two packs stops the build);
+- Resources/: every pack's bundle, unchanged. Items point at #@modfolder:Resources/<bundle>.unity3d, which resolves
+  in the combined folder just as it did in the pack's own;
+- UIAtlases/: every pack's icons (a file in two packs stops the build);
+- ModInfo.xml (written last: tools/deploy.py treats a pack file newer than it as a stale combine) and README.txt.
+A file in a pack's mod folder that isn't one of these stops the build, so nothing is silently dropped.
+
+tools/deploy.py installs the result and moves the packs it replaces (installed as separate mods) aside.
+"""
+import csv, io, json, os, re, shutil, sys
+import xml.etree.ElementTree as ET
+
+import deploy   # tools/deploy.py: the same staleness and version checks as a single-pack deploy
+
+CONFIGS = re.compile(r"\A\s*<configs>(.*)</configs>\s*\Z", re.S)
+CRLF = "\r\n"
+
+
+def pack_mod(pack):
+    """(mod name, built mod folder) of one pack."""
+    dist = os.path.join(pack, "dist")
+    names = os.listdir(dist) if os.path.isdir(dist) else []
+    if len(names) != 1 or not os.path.isfile(os.path.join(dist, names[0], "ModInfo.xml")):
+        sys.exit(f"ABORT: nothing built in {dist} (bash tools/vcpack.sh build {pack})")
+    return names[0], os.path.join(dist, names[0])
+
+
+def csv_records(text, where):
+    """The file's CSV records as raw text (a record may span lines inside quotes), blank lines dropped."""
+    recs, cur = [], None
+    for line in text.replace(CRLF, "\n").split("\n"):
+        cur = line if cur is None else cur + "\n" + line
+        if cur.count('"') % 2 == 0:   # quotes balanced: the record is complete ("" inside a field counts twice)
+            if cur.strip():
+                recs.append(cur)
+            cur = None
+    if cur is not None:
+        sys.exit(f"ABORT: {where}: a quoted field never closes")
+    return recs
+
+
+def csv_key(rec):
+    return next(csv.reader(io.StringIO(rec)))[0]
+
+
+def version_of(modinfo):
+    m = re.search(r'<Version value="([^"]+)"', open(modinfo, encoding="utf-8").read())
+    return m.group(1) if m else "?"
+
+
+def xml_attr(s):
+    return (s.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("\n", " "))
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    root = os.path.abspath(sys.argv[1])
+    cfg = json.load(open(os.path.join(root, "combined.json"), encoding="utf-8"))
+    name = cfg["name"]
+    packs = [(p, *pack_mod(os.path.join(root, p))) for p in cfg["packs"]]
+    needs = max(deploy.stage(os.path.join(root, p))[2] for p in cfg["packs"])
+
+    xml_parts, loc_header, loc_rows, loc_keys = {}, None, [], {}
+    copies = []   # (source file, path in the combined mod)
+    for pack, mod, st in packs:
+        for d, _, fs in os.walk(st):
+            for f in fs:
+                src = os.path.join(d, f)
+                rel = os.path.relpath(src, st).replace(os.sep, "/")
+                if rel in ("ModInfo.xml", "README.txt"):
+                    continue
+                if rel.startswith("Config/") and rel.count("/") == 1 and rel.endswith(".xml"):
+                    text = open(src, encoding="utf-8").read().replace(CRLF, "\n")
+                    ET.fromstring(text)   # each pack's file must parse on its own
+                    m = CONFIGS.match(text)
+                    if not m:
+                        sys.exit(f"ABORT: {mod}/{rel} is not one plain <configs> element")
+                    xml_parts.setdefault(rel, []).append((mod, m.group(1).strip("\n")))
+                elif rel == "Config/Localization.csv":
+                    recs = csv_records(open(src, encoding="utf-8").read(), f"{mod}/{rel}")
+                    if not recs:
+                        sys.exit(f"ABORT: {mod}/{rel} is empty")
+                    if loc_header is None:
+                        loc_header = recs[0]
+                    elif recs[0] != loc_header:
+                        sys.exit(f"ABORT: {mod}/{rel} has a different header: {recs[0]!r}")
+                    for row in recs[1:]:
+                        key = csv_key(row)
+                        if key in loc_keys:
+                            sys.exit(f"ABORT: localization key {key} is in both {loc_keys[key]} and {mod}")
+                        loc_keys[key] = mod
+                        loc_rows.append(row)
+                elif rel.startswith("Resources/") or rel.startswith("UIAtlases/"):
+                    copies.append((src, rel))
+                else:
+                    sys.exit(f"ABORT: {mod}/{rel}: combine_packs.py doesn't know this file; add it to the tool")
+
+    seen = {}
+    for src, rel in copies:
+        if rel in seen:
+            sys.exit(f"ABORT: {rel} is in two packs ({seen[rel]} and {src})")
+        seen[rel] = src
+
+    out = os.path.join(root, "dist", name)
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+    os.makedirs(os.path.join(out, "Config"))
+    for rel, parts in sorted(xml_parts.items()):
+        body = (CRLF * 2).join(f"\t<!-- ===== {mod} ===== -->{CRLF}" + p.replace("\n", CRLF) for mod, p in parts)
+        text = f"<configs>{CRLF}{body}{CRLF}</configs>{CRLF}"
+        ET.fromstring(text.replace(CRLF, "\n"))
+        open(os.path.join(out, rel), "w", encoding="utf-8", newline="").write(text)
+    if loc_header is not None:
+        open(os.path.join(out, "Config", "Localization.csv"), "w", encoding="utf-8", newline="").write(
+            CRLF.join(r.replace("\n", CRLF) for r in [loc_header] + loc_rows) + CRLF)
+    for src, rel in copies:
+        dst = os.path.join(out, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+
+    sets = [f"- {cfg_name(st)} {version_of(os.path.join(st, 'ModInfo.xml'))} (was the separate mod {mod})"
+            for _, mod, st in packs]
+    readme = [f"{cfg['display_name']} {cfg['version']} by {cfg['author']}", "",
+              cfg["description"], "",
+              "For 7 Days to Die V3.2 and later. Requires the VisibleClothing mod, "
+              f"{'.'.join(map(str, needs))} or later. Install: extract so you have",
+              f"Mods/{name}/ModInfo.xml next to Mods/VisibleClothing/. Remove the separate pack folders it replaces:",
+              ", ".join(mod for _, mod, _ in packs) + " (otherwise every item is defined twice).", "",
+              "Sets:"] + sets
+    open(os.path.join(out, "README.txt"), "w", encoding="utf-8", newline="").write(CRLF.join(readme) + CRLF)
+    modinfo = (f'<?xml version="1.0" encoding="UTF-8"?>{CRLF}<xml>{CRLF}'
+               f'\t<Name value="{xml_attr(name)}" />{CRLF}'
+               f'\t<DisplayName value="{xml_attr(cfg["display_name"])}" />{CRLF}'
+               f'\t<Version value="{xml_attr(cfg["version"])}" />{CRLF}'
+               f'\t<Description value="{xml_attr(cfg["description"])}" />{CRLF}'
+               f'\t<Author value="{xml_attr(cfg["author"])}" />{CRLF}'
+               f'\t<Website value="{xml_attr(cfg.get("website", ""))}" />{CRLF}</xml>{CRLF}')
+    open(os.path.join(out, "ModInfo.xml"), "w", encoding="utf-8", newline="").write(modinfo)
+    n = sum(len(fs) for _, _, fs in os.walk(out))
+    print(f"{name} {cfg['version']}: {len(packs)} packs, {n} files, {len(loc_rows)} localization rows -> {out}")
+
+
+def cfg_name(st):
+    m = re.search(r'<DisplayName value="([^"]+)"', open(os.path.join(st, "ModInfo.xml"), encoding="utf-8").read())
+    return m.group(1).replace(" (Visible Clothing pack)", "") if m else os.path.basename(st)
+
+
+if __name__ == "__main__":
+    main()
