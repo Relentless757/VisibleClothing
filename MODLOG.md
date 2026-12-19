@@ -567,3 +567,6 @@ push the combined pack as a private repo."
   xpath targets vanilla nodes; only SoD2Wardrobe moves relative to SWAT, sharing just loot/trader lists). All tests
   rerun, plus the new failure cases.
 - `References/` (the SWAT concept images) is git-ignored here now, so it can't be published by accident.
+- 2026-12-19 01:16 **Elisk's Armor Pack 1.0.0 DEPLOYED to 3.5** (user: "Deploy it"). deploy.py md5-verified 30
+  files; installed folder identical to the build; VC 1.6.1 there. The four separate pack mods moved to
+  `3.5\_backup_VisibleClothing_<Set>\20261219_011634` (Ghillie, Military, RIOT, SWAT). Untested in game.
