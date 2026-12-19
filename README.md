@@ -35,6 +35,8 @@ See **[docs/MAKING_CLOTHING.md](docs/MAKING_CLOTHING.md)**:
   - `SDCSUtils.Stitch`: swaps the bundle's fallback materials for a copy of a vanilla `Game/Character` material,
     sets the hat's per-head blend shape (`tmpArchetype` race + variant), first-person clip fallback.
   - `GearVariantMatrixSO.GetVariantOrEmpty`: asks for the shorter-shaft boot while our outfit is drawn.
+  - `EModelBase.ClothSimInit` / `ClothSimOn`: vanilla turns cloth off by hiding its GameObject; for cloth pieces with
+    our `VC_` materials (drawstrings, a helmet's drape) the object stays drawn and only the simulation stops (1.5.0).
 - `Mod/VisibleClothing/Config/items.xml`: SDCS data for the 12 clothing items (`Excludes=hands` on full gloves).
 
 ## Building from source

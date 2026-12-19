@@ -75,10 +75,12 @@ class BodySurface:
             freg, fdom = [], []
             forced = labels.get(names[len(self.data)])
             for t in T:
+                # majority over the face's 3 vertices; a 3-way tie goes to the first vertex (max over a set would break
+                # ties by string-hash order, which Python randomizes per run: female fits came out different each build)
                 labs = [forced or region_of_bone(dom[i]) for i in t]
-                freg.append(max(set(labs), key=labs.count))
+                freg.append(max(labs, key=labs.count))
                 bs = [dom[i] for i in t]
-                fdom.append(max(set(bs), key=bs.count))
+                fdom.append(max(bs, key=bs.count))
             self.data.append(dict(V=V, N=N, T=T, W=W, freg=np.array(freg), fdom=fdom))
         self.bvh = {}
 
@@ -351,7 +353,69 @@ def clear_face(g, G, H, cx, cy, gap, max_move=1.0):
     return G + np.outer(w * move, [0, 1, 0])
 
 
+def align_helmet(g, parts, B, c):
+    """A rigid helmet (Tripo shell with its own hollow inside): ONE uniform scale from the shell width, centered over
+    the skull, then lowered until the inside of the shell clears every head point above the brow by c["clear"].
+    pack.json: "helmet": {"shell_z": raw z of the shell rim (below: straps, not measured), "wide": shell width /
+    skull width, "dy": front/back shift (m), "clear": gap over the crown (m), "crown": how much of the skull top the
+    gap is measured on (m, default 0.07)}."""
+    from mathutils.bvhtree import BVHTree
+    h = c["helmet"]
+    H = vb.verts_np(parts["head"])
+    G0 = vb.verts_np(g)
+    if h.get("drop_straps", True):
+        # loose pieces wholly below the shell rim (a chin strap modeled hanging free): they would cut through the
+        # face, and they block the clearance rays from the crown
+        drop = [ix for ix in vb.islands(g) if G0[ix, 2].max() < h.get("shell_z", 0.0)]
+        if drop:
+            ids = set(int(i) for ix in drop for i in ix)
+            bm = bmesh.new(); bm.from_mesh(g.data); bm.verts.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[bm.verts[i] for i in ids], context="VERTS")
+            bm.to_mesh(g.data); bm.free(); g.data.update()
+            print(f"  helmet: dropped {len(drop)} strap pieces ({len(ids)} verts) below the shell rim")
+            G0 = vb.verts_np(g)
+    shell = G0[G0[:, 2] > h.get("shell_z", 0.0)]
+    ring_z = B["Head"].z + 0.06
+    ring = H[(np.abs(H[:, 2] - ring_z) < 0.015) & (np.abs(H[:, 0]) < 0.11)]   # skull above the ears
+    cx, cy = (ring[:, 0].min() + ring[:, 0].max()) / 2, (ring[:, 1].min() + ring[:, 1].max()) / 2
+    s = np.ptp(ring[:, 0]) * h.get("wide", 1.6) / np.ptp(shell[:, 0])
+    sc_ = shell * s
+    off = np.array([cx - (sc_[:, 0].min() + sc_[:, 0].max()) / 2, cy + h.get("dy", 0.0) - (sc_[:, 1].min() + sc_[:, 1].max()) / 2, 0.0])
+    G = G0 * s + off
+    # measured on the crown only (the top `crown` m of the skull is always under the shell); the sides and the brow
+    # are left to the unclip pass, which only pushes out (a ray up from the forehead can pass in front of the brim)
+    P = H[H[:, 2] > H[:, 2].max() - h.get("crown", 0.07)]
+    clear = h.get("clear", 0.012)
+
+    def worst(dz):
+        """Smallest signed clearance of the head points under the shell (negative: the head pokes through)."""
+        vb.set_verts(g, G + [0, 0, dz])
+        bvh = BVHTree.FromObject(g, bpy.context.evaluated_depsgraph_get())
+        m = 9.0
+        for p in P:
+            hit = bvh.ray_cast(Vector(p), Vector((0, 0, 1)), 0.5)         # straight up: the shell above this point
+            if hit[0] is None:
+                return -1.0                                              # sticks out of the opening: too low
+            m = min(m, hit[3])
+        return m
+
+    lo_, hi_ = H[:, 2].max() - G[:, 2].max(), H[:, 2].max() + 0.2 - G[:, 2].min()
+    for _ in range(30):                                                  # lowest placement that still clears
+        mid = (lo_ + hi_) / 2
+        if worst(mid) >= clear:
+            hi_ = mid
+        else:
+            lo_ = mid
+    vb.set_verts(g, G + [0, 0, hi_])
+    print(f"helmet: scale {s:.3f}, shell {np.ptp(sc_[:, 0])*100:.1f} x {np.ptp(sc_[:, 1])*100:.1f} cm, "
+          f"lowest clear placement dz {hi_:.3f}, clearance {worst(hi_)*1000:.1f} mm over {len(P)} head points")
+    vb.set_verts(g, G + [0, 0, hi_])
+    return np.array(["head"] * len(G), dtype=object)
+
+
 def align_head(g, parts, B, c):
+    if c.get("helmet"):
+        return align_helmet(g, parts, B, c)
     H = vb.verts_np(parts["head"])
     G = vb.verts_np(g)
     zb = c["brim"]
@@ -419,7 +483,7 @@ def align_hands(g, parts, B, c, side="Left"):
     slab = G[np.abs(G[:, 1] - ky) < 0.03]
     kc = np.array([(slab[:, 0].min() + slab[:, 0].max()) / 2, ky, (slab[:, 2].min() + slab[:, 2].max()) / 2])
     k = (np.linalg.norm(ind - pin) + 0.035) * c.get("wide", 1.0) / kw
-    # hand mesh across the knuckles: its centre and thickness (the joints sit off-centre)
+    # hand mesh across the knuckles: its center and thickness (the joints sit off-center)
     Hm = vb.verts_np(parts["hands"])
     kl = Hm - pin
     along = kl @ tb
@@ -454,7 +518,7 @@ def repose_fingers(G0, G, c, B, side, m, place):
     for f in FINGERS:
         (bx, by), (tx, ty) = raw[f]
         bxy, txy = np.array([bx * m, by]), np.array([tx * m, ty])   # mirrored glove: x flips
-        # finger centre height: median z of raw verts near the base->tip line
+        # finger center height: median z of raw verts near the base->tip line
         d = txy - bxy
         L = np.linalg.norm(d)
         t = np.clip(((G0[:, :2] - bxy) @ d) / (L * L), 0, 1)
@@ -511,7 +575,7 @@ _ADJ = {}
 
 def align_pants(g, parts, B, c):
     """Waistband just above the shirt hem, hems at the ankle, hip width/depth matched; below the crotch each
-    leg's centre line slides (smoothly) onto the body's hip->ankle line."""
+    leg's center line slides (smoothly) onto the body's hip->ankle line."""
     body = vb.verts_np(parts["body"])
     G = vb.verts_np(g)
     lo, hi = G.min(0), G.max(0)
@@ -520,7 +584,7 @@ def align_pants(g, parts, B, c):
                 and np.abs(G[ix, 0]).max() < 0.09 and G[ix, 1].mean() > 0.05]
         c["_free"] = np.concatenate(free) if free else None
         print(f"pants: {len(free)} drawstring pieces ({sum(len(f) for f in free)} verts) kept free for cloth")
-    crotch = G[np.abs(G[:, 0] - (lo[0] + hi[0]) / 2) < 0.025][:, 2].min()   # lowest point on the centre line
+    crotch = G[np.abs(G[:, 0] - (lo[0] + hi[0]) / 2) < 0.025][:, 2].min()   # lowest point on the center line
     top, hem = B["Hips"].z + c.get("waist", 0.05), B["LeftFoot"].z + c.get("hem", 0.01)
     sz = (top - hem) / (hi[2] - lo[2])
     zh = B["Hips"].z - 0.06                                               # widest part of the hips/seat
@@ -717,6 +781,9 @@ def leg_bone(b):
     return region_of_bone(b).startswith("leg")
 
 
+LEGS_BLEND = 0.10   # "legs" outfits: height over which the skinning above the hips blends from pants to torso (m)
+
+
 def weight_setup(g, surf, reg, c, kind, B, nb):
     """Per vertex: [(anchor, share), ...] on the body + an optional bone filter.
     - sleeves / gloves / pant legs (arm, leg regions): nearest point on their own limb
@@ -736,10 +803,25 @@ def weight_setup(g, surf, reg, c, kind, B, nb):
     shoulders = [np.array(B[sd + "Arm"]) for sd in ("Left", "Right")]
     pits = [np.array([p[0] * 0.8, p[1], p[2] - 0.11]) for p in shoulders]   # same armpit point as align_shirt
     zsh = shoulders[0][2]
+    zh = B["Hips"].z
     for i, v in enumerate(G):
         r_ = str(reg[i])
         f = None
-        if kind in ("outfit", "shirt"):
+        u = 0.0
+        if kind in ("outfit", "shirt") and c.get("legs") and not r_.startswith("arm"):
+            # one-piece outfit with trouser legs (pack option "legs": true): below the hips it is skinned like pants,
+            # and over LEGS_BLEND above them it blends from that into the torso skinning. By height only: a hard
+            # switch (at the hip line, or between leg- and torso-region verts) creased the seat in a crouch.
+            u = float(fit.smoothstep(zh + LEGS_BLEND, zh, v[2]))
+        if u > 0.0:
+            # pants part: nearest skin anywhere, each side without the other leg's bones (no crotch webbing in a
+            # stride); torso part: the torso skin under it
+            ra = surf.nearest(v)
+            rt = surf.nearest(v, {"torso"}) if u < 1.0 else None
+            a = ([(ra[2], u)] if ra else []) + ([(rt[2], 1.0 - u)] if rt else [])
+            other = "Right" if v[0] < 0 else "Left"     # Blender: the character's left is -X
+            f = (lambda b, o=other: region_of_bone(b) != "leg" + o)
+        elif kind in ("outfit", "shirt"):
             # whole-body share: shoulder cap (deltoid) and right at the armpit, where sleeve and torso fabric must
             # move with the skin directly under them or skin shows between sleeve and side when the arm swings
             dsh = min(np.linalg.norm(v - p) for p in shoulders)
@@ -748,7 +830,13 @@ def weight_setup(g, surf, reg, c, kind, B, nb):
             rt = surf.nearest(v, {r_} if r_.startswith("arm") else {"torso"})
             ra = surf.nearest(v) if t > 0 else None
             a = ([(rt[2], 1 - t)] if rt else []) + ([(ra[2], t)] if ra else [])
-            f = lambda b: not leg_bone(b)
+            if c.get("legs"):
+                # one piece: no loose hem to keep off the thighs, and the torso skin at the side of the hips carries
+                # hip / thigh weight; dropping it all here made a step at the top of the LEGS_BLEND band
+                other = "Right" if v[0] < 0 else "Left"
+                f = (lambda b, o=other: region_of_bone(b) != "leg" + o)
+            else:
+                f = lambda b: not leg_bone(b)
         elif r_.startswith(("arm", "leg")):
             r = surf.nearest(v, {r_})
             a = [(r[2], 1.0)] if r else []
@@ -1302,7 +1390,7 @@ def fist_clearance(g, weights, parts, sex, nb, gap=0.0015, iters=5):
 def finish(item, g, parts, B, reg, c, k, nb, sex, pre, iters=3, loose=None, loose_arm="kind", unclip_on=True,
            unclip_reach=0.03):
     """Shared by the automatic fit and the hand-fitting rebuild: conform against the body and whatever lies under
-    the garment, unclip, keep cloth pieces as modelled, skin. Returns (surf, anchors, weights)."""
+    the garment, unclip, keep cloth pieces as modeled, skin. Returns (surf, anchors, weights)."""
     kind = c["kind"]
     if kind in ("outfit", "shirt", "pants"):   # not hats: the mask's edge would snap onto the hood's face opening
         close_seams(g, maxd=0.06)            # re-posed sleeves open their armholes by up to ~6 cm under the arm
@@ -1315,7 +1403,7 @@ def finish(item, g, parts, B, reg, c, k, nb, sex, pre, iters=3, loose=None, loos
     if unclip_on:
         unclip(g, coll, gap, nb, zmin=c.get("unclip_zmin", -9.0), smooth=k.get("unclip_smooth", 4),
                ymax=c.get("unclip_ymax", 9.0), reach=c.get("unclip_reach", unclip_reach))
-        if kind == "pants":
+        if kind == "pants" and c.get("over_boots", True):   # over_boots false: hems tucked (boots go over them)
             boots = boot_points(sex, B["LeftLeg"].z)
             if boots is not None:
                 unclip(g, boots, k["gap"], nb, iters=3, reach=0.035)
@@ -1337,14 +1425,28 @@ def finish(item, g, parts, B, reg, c, k, nb, sex, pre, iters=3, loose=None, loos
     return surf, anchors, weights
 
 
-def export(g, weights, tex, part, faces=None):
-    """faces: optional predicate on a triangle's 3 vertex indices (to split a garment into parts)."""
+def export(g, weights, tex, part, faces=None, polys=None, cloth=None):
+    """faces: optional predicate on a triangle's 3 vertex indices (to split a garment into parts); polys: the same
+    on its polygon index. cloth: optional per-vertex value exported as "cloth" (a cloth piece's freedom); such a
+    piece also gets normals from its own triangles only (the mesh's vertex normals also average in faces left out,
+    e.g. a flap's inner side, and Unity Cloth's backstop keeps each particle in front of its normal)."""
     me = g.data
     me.calc_loop_triangles()
     uvl = me.uv_layers.active.data
-    key2i, verts, normals, uvs, ws, tris = {}, [], [], [], [], []
+    own_n = None
+    if cloth is not None:
+        own_n = {}
+        for lt in me.loop_triangles:
+            if (faces is not None and not faces(lt.vertices)) or (polys is not None and not polys(lt.polygon_index)):
+                continue
+            fn = lt.normal * lt.area
+            for vi in lt.vertices:
+                own_n[vi] = own_n.get(vi, fn * 0) + fn
+    key2i, verts, normals, uvs, ws, tris, cl = {}, [], [], [], [], [], []
     for lt in me.loop_triangles:
         if faces is not None and not faces(lt.vertices):
+            continue
+        if polys is not None and not polys(lt.polygon_index):
             continue
         tri = []
         for li in lt.loops:
@@ -1355,12 +1457,18 @@ def export(g, weights, tex, part, faces=None):
                 v = me.vertices[vi]
                 key2i[k] = len(verts)
                 verts.append([v.co.x, v.co.z, v.co.y])
-                normals.append([v.normal.x, v.normal.z, v.normal.y])
+                n = own_n[vi].normalized() if own_n is not None else v.normal
+                normals.append([n.x, n.z, n.y])
                 uvs.append(list(uv))
                 ws.append(weights[vi])
+                if cloth is not None:
+                    cl.append(round(float(cloth[vi]), 4))
             tri.append(key2i[k])
         tris.append([tri[0], tri[2], tri[1]])
-    return dict(part=part, texture=tex, verts=verts, normals=normals, uv=uvs, weights=ws, tris=tris)
+    out = dict(part=part, texture=tex, verts=verts, normals=normals, uv=uvs, weights=ws, tris=tris)
+    if cloth is not None:
+        out["cloth"] = cl
+    return out
 
 
 def garment_texture(item):
@@ -1378,7 +1486,7 @@ def garment_texture(item):
 
 
 def join_seams(g, dist, min_island=40):
-    """A garment modelled as separate panels whose edges overlap a few mm (sewn seams): join each open-edge vert to
+    """A garment modeled as separate panels whose edges overlap a few mm (sewn seams): join each open-edge vert to
     the nearest open-edge vert of another panel within dist, so the panels move as one cloth when sleeves are
     re-posed and skinned. Holes inside one panel (cut-outs) are left alone."""
     bm = bmesh.new(); bm.from_mesh(g.data)
@@ -1387,7 +1495,9 @@ def join_seams(g, dist, min_island=40):
     for k_, ix in enumerate(vb.islands(g)):
         if len(ix) >= min_island:
             isl[ix] = k_
-    bnd = [v for v in {v for e in bm.edges if e.is_boundary for v in e.verts} if isl[v.index] >= 0]
+    # by index: a set of BMVerts iterates in memory-address order, which differs between runs
+    bnd = [v for v in sorted({v for e in bm.edges if e.is_boundary for v in e.verts}, key=lambda v: v.index)
+           if isl[v.index] >= 0]
     from mathutils.kdtree import KDTree
     kd = KDTree(len(bnd))
     for j, v in enumerate(bnd):
@@ -1427,6 +1537,18 @@ def fit_one(item, c, sex, tex_holder):
     bm.to_mesh(g.data); bm.free()
     if c.get("join_seams"):
         join_seams(g, c["join_seams"])
+    if c["kind"] == "feet" and c.get("one_boot"):
+        # one boot modeled (toe along X): add its mirror image beside it along -Y. align_feet() puts the lower-Y
+        # one on the left foot, so the model's own boot (a right boot) goes on the right foot
+        bm = bmesh.new(); bm.from_mesh(g.data)
+        ymin = min(v.co.y for v in bm.verts)
+        dup = bmesh.ops.duplicate(bm, geom=list(bm.verts) + list(bm.edges) + list(bm.faces))
+        nv = [e for e in dup["geom"] if isinstance(e, bmesh.types.BMVert)]
+        for v in nv:
+            v.co.y = 2 * (ymin - 0.03) - v.co.y
+        bmesh.ops.reverse_faces(bm, faces=[e for e in dup["geom"] if isinstance(e, bmesh.types.BMFace)])
+        bm.to_mesh(g.data); bm.free(); g.data.update()
+        print(f"  one boot: added the mirrored pair ({len(nv)} verts)")
     if c["kind"] == "hands":  # left glove + mirrored right glove in one object
         n0 = len(g.data.vertices)
         _ADJ["nb"] = adjacency(g)
@@ -1448,7 +1570,16 @@ def fit_one(item, c, sex, tex_holder):
 
 def export_parts(g, weights, tex, c):
     free = c.get("_free")
-    if free is None:
+    fl = g.data.attributes.get("vc_cloth")
+    if fl is not None and c.get("cloth"):
+        # a cloth piece tagged by from_fitting_blend.cloth_faces: 0 = garment, 1 = simulated (part "drape", with each
+        # vertex's freedom), 2 = left out (the flap's inner side and rim)
+        flag = np.zeros(len(fl.data), np.int32); fl.data.foreach_get("value", flag)
+        fr = np.zeros(len(g.data.vertices), np.float32); g.data.attributes["vc_free"].data.foreach_get("value", fr)
+        drape = export(g, weights, tex, "drape", polys=lambda pi: flag[pi] == 1, cloth=fr)
+        drape["cloth_max"] = float(c["cloth"].get("max_distance", 0.06))
+        out = [export(g, weights, tex, "garment", polys=lambda pi: flag[pi] == 0), drape]
+    elif free is None:
         out = [export(g, weights, tex, "garment")]
     else:
         fs = set(int(i) for i in free)
@@ -1463,7 +1594,7 @@ def export_parts(g, weights, tex, c):
 
 
 def keep_free(g, pre, c):
-    """Cloth pieces keep their modelled shape: undo any conform/unclip moves on them."""
+    """Cloth pieces keep their modeled shape: undo any conform/unclip moves on them."""
     if c.get("_free") is not None:
         G = vb.verts_np(g)
         G[c["_free"]] = pre[c["_free"]]

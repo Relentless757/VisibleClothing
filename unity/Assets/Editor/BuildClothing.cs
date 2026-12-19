@@ -27,7 +27,8 @@ public static class BuildClothing
     class MeshData
     {
         public float[] verts, normals, uv, boneW;
-        public float[] clip;  // optional: 1 = vertex removed in first person (game reads vertex colour r)
+        public float[] clip;  // optional: 1 = vertex removed in first person (game reads vertex color r)
+        public float[] cloth; // optional (cloth child): per-vertex freedom, 0 = pinned .. 1 = maxDistance
         public string[] shapeNames;   // optional (hats): one blend shape per head variant, e.g. "asian02"
         public float[] shapeDeltas;   // shapeNames.Length * vertexCount * 3
         public int[] boneIdx;
@@ -35,14 +36,28 @@ public static class BuildClothing
     }
 
     [Serializable]
-    class Child : MeshData { public string name; }
+    class Child : MeshData
+    {
+        public string name;         // "strings" (T1 drawstrings, pinned by height) or "drape" (per-vertex cloth[])
+        public float maxDistance;   // drape: how far a freedom-1 vertex may swing from its skinned place (m)
+    }
 
     [Serializable]
     class Garment : MeshData
     {
         public string prefab, part, sex;
         public string[] boneNames;
-        public Child child;   // optional cloth-simulated piece (drawstrings)
+        public Child child;   // optional cloth-simulated piece (drawstrings, a helmet's nape drape)
+        public MeshData jute; // optional jute strand cards (tools/jute_cards.py): static child, alpha-cut material
+        public Spring[] springs; // optional jute swing bones (tools/pack_unity.py jute_springs), moved by the DLL
+    }
+
+    [Serializable]
+    class Spring
+    {
+        public string name, parent;   // "VCJ_<item>_<n>", the body bone it hangs from
+        public float[] pos, up, fwd;  // prefab (= bind world) space: the card roots' mean, down the cards, out
+        public float len;             // the cards' mean length: the child "<name>_tip" sits there
     }
 
     [Serializable]
@@ -101,17 +116,22 @@ public static class BuildClothing
         {
             var ti = (TextureImporter)AssetImporter.GetAtPath(path.Replace('\\', '/'));
             string fn = Path.GetFileNameWithoutExtension(path);
-            bool normal = fn.EndsWith("_n"), rmoe = fn.EndsWith("_rmoe");
+            bool normal = fn.EndsWith("_n"), rmoe = fn.EndsWith("_rmoe"), glass = fn.EndsWith("_glass");
+            bool jute = fn.EndsWith("_jute");   // strand atlas (tools/jute_texture.py): alpha = strand coverage, cut at 0.5
             // hats, gloves and socks are small on screen: 1K is plenty; roughness/metal/occlusion is low frequency
             int max = sizes.TryGetValue(fn, out int sz) ? sz : (rmoe ? 1024 : 2048);
             var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
-            if (ti.textureType == type && ti.maxTextureSize == max && ti.anisoLevel == 8 && !ti.alphaIsTransparency
+            if (ti.textureType == type && ti.maxTextureSize == max && ti.anisoLevel == 8 && ti.alphaIsTransparency == (glass || jute)
+                && ti.mipMapsPreserveCoverage == jute
                 && ti.textureCompression == TextureImporterCompression.CompressedHQ && ti.sRGBTexture == !(normal || rmoe))
                 continue;
             ti.textureType = type;
             ti.sRGBTexture = !(normal || rmoe);
-            ti.alphaSource = rmoe ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
-            ti.alphaIsTransparency = false;
+            ti.alphaSource = rmoe || glass || jute ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
+            ti.alphaIsTransparency = glass || jute;   // see-through parts (prep_textures.py <Item>_glass.png): alpha = opacity
+            // thin strands must not thin out and vanish in the smaller mips: keep the cut-out area per mip level
+            ti.mipMapsPreserveCoverage = jute;
+            ti.alphaTestReferenceValue = 0.5f;
             ti.mipmapEnabled = true;
             ti.anisoLevel = 8;                       // fabric seen at grazing angles stays sharp
             ti.maxTextureSize = max;
@@ -125,8 +145,88 @@ public static class BuildClothing
     /// Game/Character (or Game/CharacterCloth) material and plugs these textures in (_MainTex -> _Albedo,
     /// _BumpMap -> _Normal, _DetailMask -> _RMOE). _DetailMask is unused by Standard without detail maps.
     /// </summary>
+    /// <summary>
+    /// See-through parts (a helmet visor): texture "<Item>_glass" (RGBA, alpha = opacity) gets a Standard material in
+    /// Transparent mode named "VCGlass_*". The DLL only converts "VC_*" materials to the game's opaque character
+    /// shader, so this one stays Standard: glossy, specular highlights kept, drawn after the opaque gear.
+    /// </summary>
+    static Material GetGlassMaterial(string texName)
+    {
+        var path = $"{Root}/Gen/VCGlass_{texName}.mat";
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (mat == null)
+        {
+            mat = new Material(Shader.Find("Standard"));
+            AssetDatabase.CreateAsset(mat, path);
+        }
+        mat.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}.png"));
+        mat.SetColor("_Color", Color.white);
+        mat.SetTexture("_BumpMap", null);
+        mat.DisableKeyword("_NORMALMAP");
+        mat.SetTexture("_MetallicGlossMap", null);
+        mat.DisableKeyword("_METALLICGLOSSMAP");
+        mat.SetFloat("_Mode", 3f);   // Transparent: alpha fades the albedo, reflections stay
+        mat.SetOverrideTag("RenderType", "Transparent");
+        mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+        mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        mat.SetInt("_ZWrite", 0);
+        mat.DisableKeyword("_ALPHATEST_ON");
+        mat.DisableKeyword("_ALPHABLEND_ON");
+        mat.EnableKeyword("_ALPHAPREMULTIPLY_ON");
+        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+        mat.SetFloat("_Glossiness", 0.92f);
+        mat.SetFloat("_Metallic", 0f);
+        mat.SetShaderPassEnabled("ShadowCaster", false);   // no stippled visor shadow on the face
+        EditorUtility.SetDirty(mat);
+        return mat;
+    }
+
+    /// <summary>
+    /// Jute strand cards (tools/jute_cards.py): texture "<Item>_jute" (RGBA strand atlas) gets a Standard material in
+    /// Cutout mode named "VCJute_*" (left Standard by the DLL, like the glass): alpha-tested at 0.5, matte, casting
+    /// shadows with the strands' outline. The cards are built two-sided (pack_unity.py), so the default back-face
+    /// culling stays.
+    /// </summary>
+    static Material GetJuteMaterial(string texName)
+    {
+        var path = $"{Root}/Gen/VCJute_{texName}.mat";
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (mat == null)
+        {
+            mat = new Material(Shader.Find("Standard"));
+            AssetDatabase.CreateAsset(mat, path);
+        }
+        mat.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}.png"));
+        // RMOE (tools/pack_unity.py jute_rmoe) for the game's shader, which the DLL swaps in (Standard is a fallback)
+        mat.SetTexture("_DetailMask", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}_rmoe.png"));
+        mat.SetColor("_Color", Color.white);
+        mat.SetTexture("_BumpMap", null);
+        mat.DisableKeyword("_NORMALMAP");
+        mat.SetTexture("_MetallicGlossMap", null);
+        mat.DisableKeyword("_METALLICGLOSSMAP");
+        mat.SetFloat("_Mode", 1f);   // Cutout
+        mat.SetOverrideTag("RenderType", "TransparentCutout");
+        mat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+        mat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.Zero);
+        mat.SetInt("_ZWrite", 1);
+        mat.EnableKeyword("_ALPHATEST_ON");
+        mat.DisableKeyword("_ALPHABLEND_ON");
+        mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        mat.SetFloat("_Cutoff", 0.5f);
+        mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.AlphaTest;
+        mat.SetFloat("_Glossiness", 0.08f);   // dry fiber
+        mat.SetFloat("_Metallic", 0f);
+        mat.SetShaderPassEnabled("ShadowCaster", true);
+        EditorUtility.SetDirty(mat);
+        return mat;
+    }
+
     static Material GetMaterial(string texName, string variant = "")
     {
+        if (texName.EndsWith("_glass"))
+            return GetGlassMaterial(texName);
+        if (texName.EndsWith("_jute"))
+            return GetJuteMaterial(texName);
         var path = $"{Root}/Gen/VC_{texName}{variant}.mat";
         var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
         if (mat == null)
@@ -205,9 +305,14 @@ public static class BuildClothing
         return smr;
     }
 
-    /// <summary>Drawstrings: pinned where they leave the waistband, free to swing toward the tips.</summary>
-    static void AddCloth(GameObject go, Mesh mesh)
+    /// <summary>Drawstrings: pinned where they leave the waistband, free to swing toward the tips. A drape (a canvas
+    /// flap: stiffer, heavier) takes each vertex's freedom from the fitting file instead.</summary>
+    static void AddCloth(GameObject go, Mesh mesh, Child c)
     {
+        bool drape = c.cloth != null && c.cloth.Length == mesh.vertexCount && c.maxDistance > 0f;
+        if (c.name == "drape" && !drape)
+            throw new Exception($"{go.name}: drape without usable per-vertex freedom ({c.cloth?.Length ?? 0} values for " +
+                                $"{mesh.vertexCount} vertices, maxDistance {c.maxDistance})");
         var cloth = go.AddComponent<Cloth>();
         cloth.stretchingStiffness = 0.95f;
         cloth.bendingStiffness = 0.25f;
@@ -218,13 +323,61 @@ public static class BuildClothing
         cloth.worldAccelerationScale = 0.9f;
         cloth.useTethers = true;
         cloth.sleepThreshold = 0.001f;
+        if (drape)
+        {
+            cloth.stretchingStiffness = 1f;
+            cloth.bendingStiffness = 0.6f;
+            cloth.damping = 0.35f;
+            cloth.friction = 0.4f;
+            cloth.worldVelocityScale = 0.5f;
+            cloth.worldAccelerationScale = 0.8f;
+        }
 
         // cloth particles = mesh vertices welded by position, in first-seen order
         var uniq = new List<Vector3>();
         var seen = new Dictionary<Vector3, int>();
-        foreach (var p in mesh.vertices)
-            if (!seen.ContainsKey(p)) { seen[p] = uniq.Count; uniq.Add(p); }
+        var verts = mesh.vertices;
+        var free = new List<float>();
+        for (int i = 0; i < verts.Length; i++)
+            if (!seen.ContainsKey(verts[i])) { seen[verts[i]] = uniq.Count; uniq.Add(verts[i]); free.Add(drape ? c.cloth[i] : 0f); }
         var co = cloth.coefficients;
+        if (drape)
+        {
+            if (co.Length != uniq.Count)
+                throw new Exception($"{go.name}: {co.Length} cloth particles vs {uniq.Count} distinct vertex positions");
+            // particle i = distinct mesh position i in first-seen order (what the drawstrings rely on too). Unity's
+            // cloth.vertices come in another space (skinned, world), so check the order by shape instead: if it holds,
+            // the distance between particles i and j is a fixed multiple of the distance between positions i and j
+            // (any rotation, translation or uniform scale keeps that ratio). A wrong order would scramble the pins.
+            var at = cloth.vertices;
+            if (at == null || at.Length != co.Length)
+                throw new Exception($"{go.name}: cloth.vertices gives {at?.Length ?? 0} positions for {co.Length} particles");
+            double sr = 0, sr2 = 0; int pairs = 0;
+            for (int i = 0; i < co.Length; i++)
+            {
+                int j = (i * 7919 + 13) % co.Length;
+                float du = (uniq[i] - uniq[j]).magnitude;
+                if (du < 1e-3f) continue;
+                double r = (at[i] - at[j]).magnitude / du;
+                sr += r; sr2 += r * r; pairs++;
+            }
+            double mean = sr / Math.Max(1, pairs), sd = Math.Sqrt(Math.Max(0, sr2 / Math.Max(1, pairs) - mean * mean));
+            if (pairs < 10 || mean < 1e-6 || sd / mean > 1e-3)
+                throw new Exception($"{go.name}: cloth particle order doesn't follow the mesh (distance ratio {mean:0.####} " +
+                                    $"+- {sd:0.####} over {pairs} pairs): the per-vertex freedom would land on wrong particles");
+            for (int i = 0; i < co.Length; i++)
+            {
+                co[i].maxDistance = Mathf.Clamp01(free[i]) * c.maxDistance;
+                // no sinking under the skinned surface: the flap was fitted clear of the outfit and the head
+                co[i].collisionSphereDistance = 0.002f;
+            }
+            Debug.Log($"[VC] cloth {go.name}: particle order checked by shape (distance ratio {mean:0.####} +- {sd:0.######}, " +
+                      $"{pairs} pairs)");
+            cloth.coefficients = co;
+            Debug.Log($"[VC] cloth {go.name}: drape, {co.Length} particles, {co.Count(x => x.maxDistance <= 0f)} pinned, " +
+                      $"max {c.maxDistance:0.###} m");
+            return;
+        }
         var pos = cloth.vertices != null && cloth.vertices.Length == co.Length ? cloth.vertices : uniq.ToArray();
         if (pos.Length != co.Length)
             Debug.LogWarning($"[VC] cloth {go.name}: {co.Length} coefficients vs {pos.Length} positions; mapping by index");
@@ -256,6 +409,23 @@ public static class BuildClothing
         }
         var byName = new Dictionary<string, Transform>();
         foreach (var b in bones) byName[b.name] = b;
+        // jute swing bones: extra bones under the body bones. The game copies them into the character's skeleton
+        // (SDCSUtils.MatchRigs: the GearBoneMap below lists them, they are in the jute's bones) and the DLL swings them.
+        if (g.springs != null)
+            foreach (var sp in g.springs)
+            {
+                if (!byName.TryGetValue(sp.parent, out var par))
+                    throw new Exception($"{g.prefab}: swing bone {sp.name}: parent {sp.parent} not in skeleton");
+                var t = new GameObject(sp.name).transform;
+                t.SetParent(par, false);
+                t.position = new Vector3(sp.pos[0], sp.pos[1], sp.pos[2]);
+                t.rotation = Quaternion.LookRotation(new Vector3(sp.fwd[0], sp.fwd[1], sp.fwd[2]),
+                                                     new Vector3(sp.up[0], sp.up[1], sp.up[2]));
+                var tip = new GameObject(sp.name + "_tip").transform;
+                tip.SetParent(t, false);
+                tip.position = t.position + t.up * sp.len;
+                byName[sp.name] = t;
+            }
 
         var partGo = new GameObject(g.part);
         partGo.transform.SetParent(root.transform, false);
@@ -280,7 +450,16 @@ public static class BuildClothing
             var cg = new GameObject(g.part + "_" + g.child.name);
             cg.transform.SetParent(partGo.transform, false);
             var csmr = AddSkinned(cg, g.child, g.prefab + "_" + g.child.name, smrBones, byName["Hips"], "_cloth");
-            AddCloth(cg, csmr.sharedMesh);
+            AddCloth(cg, csmr.sharedMesh, g.child);
+        }
+
+        if (g.jute != null && g.jute.verts != null && g.jute.verts.Length > 0)
+        {
+            // jute strand cards: a plain skinned child (no Cloth). Its own renderer, so in first person the DLL's
+            // fallback (StitchPatch) strips the cards tied on near the neck by their vertex colors.
+            var jg = new GameObject(g.part + "_jute");
+            jg.transform.SetParent(partGo.transform, false);
+            AddSkinned(jg, g.jute, g.prefab + "_jute", smrBones, byName["Hips"]);
         }
 
         var path = $"{Root}/Gen/{g.prefab}.prefab";

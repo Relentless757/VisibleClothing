@@ -1,4 +1,4 @@
-"""Surface grain for textures that came out smooth (Tripo sometimes bakes flat colour with an almost empty normal map,
+"""Surface grain for textures that came out smooth (Tripo sometimes bakes flat color with an almost empty normal map,
 which the game lights as plastic): fine fabric grain added to the normal map, a little to the albedo, and a
 fabric roughness floor.
 
@@ -6,8 +6,11 @@ The grain is computed on the garment's 3D surface (every texel -> its point on t
 it is the same size everywhere and continuous across UV seams, however Tripo cut and scaled the islands.
 
 Used by tools/prep_textures.py for items with a `grain` setting, e.g. {"mm": 1.2, "strength": 1.0}:
-    mm        grain size in millimetres
-    strength  1 = subtle fabric; 1.7 is already coarse
+    mm           grain size in millimeters
+    strength     1 = subtle fabric; 1.7 is already coarse
+    rough_floor  roughness floor (default 0.86, fabric); null keeps the map's own roughness (armor with hard parts)
+strength_map (from a material map, tools/material_map.py): per-texel multiplier on the strength (0 = no grain, e.g.
+plastic and metal); the roughness floor then only applies where it is at least 0.9 (cloth).
 """
 import json
 import numpy as np
@@ -63,7 +66,8 @@ def _value_noise3(P, seed):
     return out
 
 
-def apply(fitted_json, albedo_png, normal_png, rmoe_png, mm=1.2, strength=1.0, one_hand=False):
+def apply(fitted_json, albedo_png, normal_png, rmoe_png, mm=1.2, strength=1.0, one_hand=False, rough_floor=0.86,
+          strength_map=None):
     """Rewrite the three maps in place. fitted_json: the item's fitted garment (_work/out/<Item>_male.json)."""
     part = json.load(open(fitted_json))["parts"][0]
     V, UV, T = np.array(part["verts"]), np.array(part["uv"]), np.array(part["tris"])
@@ -84,8 +88,13 @@ def apply(fitted_json, albedo_png, normal_png, rmoe_png, mm=1.2, strength=1.0, o
     idx = ndimage.distance_transform_edt(~M, return_distances=False, return_indices=True)
     H = ndimage.gaussian_filter(H[idx[0], idx[1]], 0.6)   # islands padded so their borders have no cliffs
 
+    if strength_map is not None:   # per material (0 = smooth plastic / metal), blurred so the change has no seam
+        sm = np.asarray(Image.fromarray(np.asarray(strength_map, np.float32)).resize((N, N), Image.NEAREST), np.float32)
+        sm = ndimage.gaussian_filter(sm, 1.0)
+    else:
+        sm = np.ones((N, N), np.float32)
     gy, gx = np.gradient(H)
-    k = 0.35 * strength
+    k = 0.35 * strength * sm
     dn = np.dstack([-gx * k, gy * k, np.ones_like(H)])
     dn /= np.linalg.norm(dn, axis=2, keepdims=True)
     try:
@@ -97,12 +106,14 @@ def apply(fitted_json, albedo_png, normal_png, rmoe_png, mm=1.2, strength=1.0, o
     Image.fromarray(((bl + 1) * 127.5).clip(0, 255).astype(np.uint8)).save(normal_png)
 
     Hn = (H - H[M].mean()) / (H[M].std() + 1e-6)
-    A = np.asarray(alb, np.float32) * (1 + 0.06 * strength * np.clip(Hn, -2.5, 2.5))[..., None]
+    A = np.asarray(alb, np.float32) * (1 + 0.06 * strength * sm * np.clip(Hn, -2.5, 2.5))[..., None]
     Image.fromarray(A.clip(0, 255).astype(np.uint8)).save(albedo_png)
 
     rm = Image.open(rmoe_png).convert("RGBA")
     R = np.asarray(rm, np.float32)
     small = np.asarray(Image.fromarray(Hn).resize(rm.size, Image.BILINEAR), np.float32)
-    R[..., 0] = np.clip(np.maximum(R[..., 0], 0.86 * 255) + 8 * strength * np.clip(small, -2, 2), 0, 255)   # fabric: never glossy
+    sms = np.asarray(Image.fromarray(sm).resize(rm.size, Image.BILINEAR), np.float32)
+    base_r = R[..., 0] if rough_floor is None else np.where(sms >= 0.9, np.maximum(R[..., 0], rough_floor * 255), R[..., 0])
+    R[..., 0] = np.clip(base_r + 8 * strength * sms * np.clip(small, -2, 2), 0, 255)   # fabric: never glossy
     Image.fromarray(R.astype(np.uint8), "RGBA").save(rmoe_png)
     return M.mean()

@@ -1,0 +1,10 @@
+<configs>
+	<!-- Visible Clothing: shown while the still-crouch camouflage hides the player (the DLL's StillCamo adds and removes
+	     it on the server, for armor sets whose full-set bonus buff carries the tag vcStillCamo). It does nothing itself. -->
+	<append xpath="/buffs">
+		<buff name="buffVCStillHidden" name_key="buffVCStillHiddenName" description_key="buffVCStillHiddenDesc" tooltip_key="buffVCStillHiddenTooltip" icon="ui_game_symbol_stealth" icon_color="140,200,110">
+			<stack_type value="ignore"/>
+			<duration value="0"/>
+		</buff>
+	</append>
+</configs>

@@ -139,16 +139,250 @@ sleeve ends that are inside a glove are pushed out over it (`over_gloves`).
 | `under` | items this one is pulled under (e.g. a tucked shirt under its pants, a balaclava under shirts) |
 | `over_gloves` | shirts: `false` = don't push the sleeve ends out over the gloves (default `true`: Visible Clothing's three gloves and the pack's own) |
 | `strings` | `true`: small loose pieces at the front of the waist get cloth physics (drawstrings) |
+| `cloth` | fitting-file pieces (`from_fitting_blend.py`): part of the mesh swings as Unity Cloth, e.g. a helmet's nape drape: `{"group": "<vertex group: the faces to simulate>", "freedom": "<vertex group: 0 = fixed .. 1 = loose>", "max_distance": 0.06}` (m a freedom-1 vertex may move), optional `"outer": "<vertex group: the outer side only>"`. A modeled flap with thickness (outer side, inner side, rim) keeps only its outer side, drawn two-sided by the game's cloth shader; the rest of the mesh stays skinned. Without `outer` the build works the sides out from the shape (each face and the face behind it go to opposite sides, smooth neighbors to the same side) and stops if more than 1% of the triangles come out doubled or a hole opens: then paint `outer`. Needs Visible Clothing 1.5.0+ (keeps the piece drawn when the game turns cloth off, e.g. in a vehicle). Each particle gets `maxDistance = freedom x max_distance` and a backstop along its normal, so the flap swings out but can't sag in. Unity Cloth ignores blend shapes: the per-head hat shapes don't move the flap, so keep its fixed edge away from the head (RIOT: at most 3.8 mm off). See `packs/RIOTArmor/README.md` |
 | `neck_tight`, `neck_gap` | hats: the neck below `Neck + neck_tight` m hugs the skin at `neck_gap` m (so collars cover it) |
 | `rough_min`, `no_metal` | texture: minimum roughness (default 0.7), ignore the metallic map |
 | `grain` | texture came out smooth / plastic: add fabric grain on the 3D surface, `{"mm": 1.2, "strength": 1.0}` |
+| `upscale` | maps smaller than this (e.g. `4096`, for a whole outfit on one 2048 Tripo map) are AI-upscaled (albedo + normal; `tools/ai_upscale.py`, needs a Python with torch + spandrel and an upscale model: `VC_UPSCALE_PY`, `VC_UPSCALE_MODEL`). `grain` also takes `"rough_floor": null` to keep the map's own roughness |
+| `hide_skin` | `true` (outfits, gloves, boots that enclose the skin): the build marks the base-body vertices the garment fully encloses (`tools/skin_cover.py`, writes `build/out/<id>_skin.json`) and the item gets a `VisibleClothingSkin` property; Visible Clothing 1.4.0+ then drops those body triangles while the item is drawn, so skin can't poke through when a joint bends. Skin near openings (collar, cuffs, a vest hem) stays; visible patches the garment encloses (an armpit crease, a gap between shells) are filled in, but so is any opening narrower than about 4-8 cm (slit, lacing, a small cutout or tear), so set `"skin_fill": false` on an item with deliberate openings like that. Check it with `blender -b --factory-startup -P tools/skin_cover.py -- --preview <folder>` (hidden vertices red) |
+| `single_sided` | `true`: draw the garment's faces once instead of adding an inward copy of each (the default, since a Tripo garment can be an open shell). Halves its vertices and triangles. Only for a **closed** shell wound outward: the build checks every edge (shared by exactly two triangles walking it opposite ways) and every piece's volume, and stops if either fails, since an open edge or an inside-out piece would show as a hole. `tools/uv_decimate.py` leaves meshes in that state. Cloth parts stay two-sided; jute cards are always drawn from both sides by their material. Not with a glass material map: splitting the glass off opens the rest of the part, and the check stops the build. Pants merged into an outfit (`merge_into`) follow the outfit's setting. See "Slimming a dense garment" |
+| `skin_fill` | default `true`; `false` keeps every patch some ray sees out of (no enclosed-patch filling, see `hide_skin`) |
 | `gap` | build without `--raw`: minimum distance from the skin (m) |
+| `model` | also a Tripo **GLB** (`models/<id>.glb` is found on its own when there is no `.fbx`): its maps are pulled out of the GLB (`tools/glb_textures.py`) |
+| `clip_z` | `[zmin, zmax]`: keep only the model's faces whose center lies in that raw height range. One model split into two items, e.g. a jumpsuit into a shirt (`clip_z: [0.515, 9]`, `over` the pants) and pants (`clip_z: [-9, 0.565]`, `merge_into` the shirt); overlap the ranges a little |
+| `one_boot` | feet: the model is one boot (toe along X); its mirror image is added as the other foot (the model's own boot goes on the right foot) |
+| `helmet` | head: a rigid helmet instead of a cap fitted by box: `{"shell_z": raw z of the shell rim, "wide": shell width / skull width (1.55), "clear": gap over the crown (m), "dy": front/back shift, "crown": 0.07}`. Loose pieces wholly below `shell_z` (a chin strap hanging free) are dropped. Use with `"kind_over": {"loose": 9.0}` so the fit never pulls the shell in |
+| `over_boots` | pants: `false` = don't push the hems out over vanilla boots (tucked); pair with `"under": ["<your boots>"]` to pull the hems inside your own boots |
+| `kind_over` | overrides of the fit's per-kind settings, e.g. `{"loose": 9.0}` (never pull in) |
+| `legs` | outfit / shirt: the model has trouser legs (a one-piece uniform, a jumpsuit). Below the hips each side is skinned like pants, to its own leg's bones only, blending into the torso skinning over 10 cm above the hips (`LEGS_BLEND`); higher up the torso keeps the skin's own-side hip weights. Without it an outfit takes no leg bones and the trousers stay rigid while the legs walk |
+
+**Armor sets.** With an `armor_set` block the items become vanilla-style **armor** (armor slots, stats, mod slots,
+quality, a full-set bonus, crafting, loot and traders) instead of clothing; models and fitting are unchanged. The class
+base stats and recipes are copied from the vanilla piece of the same slot in *your* game (`GAME_DIR`): light =
+Lumberjack, medium = Commando, heavy = Raider. Piece bonuses and set bonuses are listed in `tools/armor_set.py`.
+Among them are vanilla Assassin armor's four, word for word: `sneak_damage` (helmet), `sneak` (outfit),
+`agility_speed` (gloves) and `silent_crouch_run` (boots). The set bonus `still_camo` needs Visible Clothing 1.6.1+
+(`deploy.py` checks): the set buff carries the tag `vcStillCamo`, and the DLL then hides a wearer who crouches and
+holds still for 2 seconds while nothing targets them (no living entity but players and drones has them as its attack
+or revenge target).
+Vanilla AI ignores them and their stealth light level reads 0, so AI that judges sight by light (SCore's NPCs) doesn't
+see them either. It ends when they move, turn or look around (5 degrees), stand up, make a noise the AI would hear,
+hurt something (a melee swing has no AI noise, so a hit counts as one), or something targets them anyway.
+While it lasts the buff `buffVCStillHidden` ("Hidden") shows.
+The pieces show in the cosmetics window like vanilla armor (scrap one to unlock it): Visible Clothing 1.3.0+ gives
+armor with `VisibleClothingCosmetic=true` (set by `armor_set.py`) an id in the game's cosmetic table.
+The id is a hash of the item name, so **never rename a released piece**. On V3.2/3.3 a save whose player wears a
+cosmetic the game no longer knows (pack removed or piece renamed) fails to load that player's equipment
+(KeyNotFoundException in Equipment.Read); V3.4+ clears the slot with a warning. Clear pack cosmetics first.
+
+```jsonc
+"armor_set": {"group": "groupMilitary", "class": "medium", "set_name": "Military", "set_text": "...",
+              "set_bonus": "recoil", "loot_prob": 0.3, "trader_prob": 0.3,
+              "pieces": {"MilitaryHelmet": {"bonus": "stun"}, "MilitaryOutfit": {"bonus": "carry"}, ...}}
+```
+Each piece keeps `game_item` (the new armor item's name) and `new_item` (`name`, `description`). Icons go in
+`<pack>/UIAtlases/ItemIconAtlas/<game_item>.png` (copied into the mod).
 
 Replacing an **existing** item's look (e.g. `clothingHeadT1`) also works: leave out `new_item`. The add-on removes
 the item's previous model data and adds yours, so it must load after Visible Clothing (the `VisibleClothing_` name
 prefix does that).
 
 ---
+
+### Material maps (per-part roughness, metal, see-through parts)
+
+Tripo bakes one roughness map that barely tells a knee pad from the trousers, so a whole outfit reads as one cloth.
+A pack item can have a **material map**, `<pack>/materials/<id>_material.png`: a color-coded image in the item's UV
+space that says which real material each texel is. The build (`tools/prep_textures.py`) gives each material its own
+roughness and metallic (Tripo's roughness only varies it a little inside a material), puts fabric `grain` only on
+the soft materials, and brightens metal a little:
+
+| Material | Color | Roughness | Metallic | Grain | For |
+|---|---|---|---|---|---|
+| fabric | 128,128,128 | 0.88 | 0 | full | woven uniform cloth |
+| nylon | 60,110,210 | 0.74 | 0 | half | Cordura vests and pouches, webbing straps, belts |
+| velcro | 160,60,200 | 0.96 | 0 | strong | hook-and-loop panels |
+| leather | 150,90,40 | 0.60 | 0 | light | palms, boot uppers |
+| rubber | 45,45,45 | 0.82 | 0 | faint | soles, cushions, elastic |
+| plastic | 235,200,40 | 0.48 | 0 | none | pads, shells, holsters, buckles, polymer magazines |
+| metal | 220,60,50 | 0.40 | 0.9 | none | buckles, rivets, zippers, eyelets, steel magazines |
+| tape | 90,210,200 | 0.42 | 0.35 | faint | duct tape |
+| lens | 250,140,220 | 0.10 | 0 | none | opaque glossy lenses (goggles) |
+| glass | 255,255,255 | 0.04 | 0 | none | **see-through** (a visor): its own submesh |
+| suede | 190,120,170 | 0.84 | 0 | half | napped leather: glove palms |
+| clothtape | 200,180,120 | 0.70 | 0 | light | cloth / gaffer tape (no foil, unlike `tape`) |
+
+`glass` triangles are split into their own submesh (`tools/pack_unity.py`) with a Standard **Transparent** material
+(`VCGlass_*`, Unity's `BuildClothing`) and an RGBA texture `<id>_glass.png` (a faint cool tint; the model's scuffs stay
+a bit more opaque). With a `*_opacity*` map in the item's textures folder, its value is the alpha instead (kept between
+0.10 and 0.65). The DLL leaves that material alone (it only converts `VC_*` materials to the game's opaque shader).
+
+A fitting that comes with a section atlas (every texel one flat surface-family color) only needs those colors mapped
+to materials: see `packs/RIOTArmor/materials/make_RIOT.py`. Otherwise make the map with a small script,
+`<pack>/materials/make_<id>.py` (see `packs/SWATArmor/materials/`), using
+`tools/material_map.py`: `features()` gives each texel's 3D point on the fitted mesh, mesh component, UV island,
+albedo, Tripo roughness and normal-map detail; `islands()`, `comps()`, `box()`, `sphere()`, `facing()` select texels;
+`save()` writes the PNG; `atlas_sheet()` draws numbered UV islands on the texture; `preview()` renders the item next to
+its material colors. Or paint the PNG by hand with the exact colors above (no antialiasing). Check a map with
+`python tools/material_map.py preview <pack folder> <id>`.
+
+### Two Tripo pieces, one item
+
+The build reads **one mesh and one texture per item**: the fitted object's first image is its albedo, and the PBR
+maps come from the item's textures folder. An item made of two Tripo models (a face mask and a hood worn over it)
+must become one object with one set of maps. Join and bake in Blender (Cycles), in the fitting file:
+
+1. **Fit both pieces** as usual, each on its own (the hood over the mask, a few millimeters apart).
+2. **Join:** select the second piece, then the first (it becomes active), **Ctrl+J**, and rename the result to the
+   item's id from `pack.json`. Both materials stay on it for now.
+3. **One shared UV square:** Object Data Properties > UV Maps > **+** adds a copy, rename it `Atlas`. Click `Atlas`
+   in the list so it is the one being edited, but leave the camera icon on the old map (the bake reads the old textures
+   through it). UV Editing workspace, Edit Mode, **A**, **UV > Average Islands Scale** (both pieces get the same
+   texel density, so an over-detailed mask gives room to the larger hood), then **UV > Pack Islands** with Shape
+   Method **Concave**, Rotate on, margin **0.0005** (1 px at 2048: the bake margin only fills pixels no face covers).
+   A netted hood has a thousand or more small islands; a wider margin wastes most of the square (the Ghillie hood:
+   42% of the square used at 0.0005, 24% at 0.004). Both pieces now share the 0-1 square without overlapping.
+   **Female fit with the same topology** (the same two pieces, fitted and joined the same way): copy the male's
+   `Atlas` coordinates onto it loop by loop instead of packing it again, so one texture serves both.
+4. **Bake target:** Image Editor > **New**, `<Item>_basecolor`, 2048 x 2048 (head, hands and feet gear ships at 2048).
+   In **each** of the two materials add an Image Texture node with that image, leave it unconnected, and click it so
+   it is the active node.
+5. **Bake albedo:** Render Properties > Cycles > Bake: type **Diffuse**, Contributions: only **Color**, margin 16 px.
+   **Bake**, then Image > Save As `<Item>_basecolor.png`.
+6. **Bake the normal map:** another new image `<Item>_normal` (Color Space **Non-Color**), put it in both bake nodes,
+   bake type **Normal** (Tangent), save as `<Item>_normal.png`. Optional: `<Item>_roughness.png` the same way with
+   type **Roughness**. Metallic can be left out (it counts as zero), and a material map overrides roughness anyway.
+7. **Switch the object over:** delete the old UV map so `Atlas` is the only one, remove the extra material slot, and
+   point the remaining material's Image Texture at `<Item>_basecolor.png`.
+8. **Hand the maps to the pack:** put the PNGs in `packs/<Pack>/textures/<Item>/` and give the item
+   `"textures": "textures/<Item>"` in `pack.json` (like `RIOTHelmet`). Build as usual.
+
+A shoulder cape on a head item stays on the shoulders: kind `head` takes each vertex's weights from the nearest skin
+of the head AND the body (`tools/geo_garment.py` KIND), so the part resting on the shoulders follows Spine3 and the
+shoulders while the hood turns with the head (the Ghillie hood: no head weight below the neck, checked with
+`tools/pose_test.py` head_turn). A cape that hangs well clear of the body may still want a Unity Cloth edge (like the
+RIOT helmet's drape).
+
+### Jute strand cards (ghillie bulk)
+
+A Tripo model can't be shaggy: generated concept images won't widen a garment, and solid jute clumps look like foam.
+A ghillie item gets its bulk from **strand cards** instead: about a thousand narrow strips, each textured with a tuft
+of jute from an alpha-cut atlas, combed over the fitted garment like hair. Make them in Blender, in the fitting file:
+
+1. **Text Editor > Open > `tools/jute_cards.py` > Run Script** (once per Blender session). A **VC Jute** tab appears
+   in the 3D view's sidebar (press `N`).
+2. Select the fitted garment. Optional: paint a vertex group named **`Jute`** on it in Weight Paint mode (1 = full
+   jute, 0 = none: a hood's face opening, a glove's palm, the crotch).
+3. Set the options and press **Make jute cards**. It writes **`<id>_Jute`** next to the garment, in the same
+   collection, and replaces it on every press. Hand-edit it freely in Edit Mode: hover a card and press `L` to pick it,
+   `X` to delete it, `G` with proportional editing to bend it. Keep each card's root on the garment. Changed the
+   garment's fit afterwards? Press the button again: the cards don't follow later edits.
+4. Save, then build as usual. To build without the jute, turn off the `_Jute` object's camera icon (Disable in
+   Renders) or delete it.
+5. **A garment you fitted to the female body by hand** (its own object in "Clothing Female", e.g.
+   `GhillieOutfit.001`) needs its own cards: the build only moves the male cards over when it derives the female fit
+   itself. Select the female garment and press the button again; it writes `<id>_Jute.001` next to it and leaves the
+   male's cards alone. The build pairs each `_Jute` object with the garment in its own collection.
+
+| Option | Default | What it does |
+|---|---|---|
+| Cards per m² | 450 | density (the Military outfit as a test: 1761 cards, 17k vertices, 6.8k quads) |
+| Length min / max | 0.14 / 0.32 m | card length; limbs comb toward the hand / foot, the trunk and head straight down |
+| Width min / max | 0.035 / 0.06 m | card width |
+| Tip lift min / max | 0.015 / 0.075 m | how far the free end stands off the garment: the bulk |
+| Twist | 55° | random tilt of the card out of the surface, so the silhouette is shaggy from every side |
+| Past hems | 0.06 m | how far a card may hang beyond a cuff or hem before it stops |
+| Burlap strips | 0.06 | share of torn burlap strips among the loose jute |
+| Seed | 1 | another seed, another layout |
+| Density group | `Jute` | vertex group that scales the density (missing = everywhere) |
+| Atlas | `fitting/textures/jute_ghillie_us.png` | the strand texture (`python tools/jute_texture.py <out.png>`, `--seed`, `--palette`) |
+
+What the build does with it (`tools/from_fitting_blend.py`, `pack_unity.py`, Unity's `BuildClothing`): the cards
+become the item's `jute` part. Every card vertex takes the skin weights of the garment point under it (the
+`vc_anchor` attribute the generator stores), so the jute bends with the suit; the female fit moves each card with its
+anchor too. The part is a separate child mesh, `<part>_jute`, with the garment's normals (a fuzzy layer, not flat
+strips). In the bundle its material `VCJute_*` is Standard **Cutout** (alpha test at 0.5; the importer keeps the
+strands' coverage in the small mips so they don't vanish at a distance) with an RMOE map from `pack_unity.py`
+(`jute_rmoe`: rough, no metal, roots in the shade). In game, Visible Clothing 1.6.0+ swaps it for the game's own
+character shader in alpha-cut mode with culling off, like vanilla's Assassin cape. Left on Standard, jute out of the
+direct light went pitch black (Ghillie 0.2.0). That shader lights a card's back with the same normals as its front,
+so each card is built once (before 1.6.0 they were doubled). In first person, cards tied on near the neck are stripped
+like the collar. Hats get the per-head blend shapes on their jute too. Cards don't count as covering skin
+(`hide_skin`).
+
+**Jute physics.** `pack_unity.py` (`jute_springs`) groups the cards of each outfit and hat into **swing bones**:
+- by the body bone their free ends move with (a `_sup_` bone counts as its parent), then by place, about 28 cards
+  per bone, and no group's roots wider than 12 cm from their middle (`SPRING_MAX_RADIUS`: a group turns as one, so
+  a wide one would stretch its edge cards or swing them into the limb). Ghillie: 122-132 on the suit, 30-32 on the
+  hood;
+- each bone, `VCJ_<item>_<n>`, sits under that body bone at the cards' roots, +Y down the cards, +Z out of the
+  garment, with a child `_tip` at their mean length;
+- along each card the vertices move from the garment's bones onto the swing bone, 0 at the root to 0.9 at the free
+  end. At rest nothing changes.
+
+The prefab's `GearBoneMap` lists the swing bones, so the game copies them into the character's skeleton when the
+piece is put on (`SDCSUtils.MatchRigs`). The DLL (`JuteSpringRig`) swings them after the animation each frame:
+- a spring per bone: lag, swing and settle, a slight droop when the wearer bends, a slow sway. It runs in steps of
+  at most 1/240 s, so it looks the same at any frame rate (at a 6 m/s sprint the ends trail about 9 cm);
+- at most 40 degrees from rest, never into the garment;
+- not in first person or the inventory preview, and resting for characters off screen or beyond 40 m.
+
+Without the DLL (or before 1.6.0) the swing bones just stay at rest.
+
+### Slimming a dense garment (keeps the UVs)
+
+Tripo meshes are dense and drawn twice (the inward copy above), so a full-body outfit plus jute can cost several
+times a vanilla outfit's vertices. `tools/uv_decimate.py` thins a mesh without touching its textures:
+
+- **Positions and UVs:** every surviving vertex keeps its exact position and UVs.
+- **Swim:** a removed vertex's UV point must lie in (or within `--seam-px` texels of) a new triangle, at a point
+  within `--tol` meters of where it was on the garment. So the texture doesn't swim.
+- **Seams:** seams only shorten along themselves, and island corners and material borders never move. Where a seam
+  straightens, every original seam vertex of that stretch must stay within `--seam-px` texels of the new edge
+  (`--texels` = the texture size). Otherwise an island would grow into the gutter and sample other islands' colors,
+  or shrink.
+  - Use 0.5 on a tight atlas whose gutter holds other islands' colors, e.g. a baked atlas with a 1-pixel margin.
+  - Allow more (Ghillie: 2) where the texture's padding repeats the island's edge.
+  - To measure it, compare gutter texels with the nearest island texel by distance (the Ghillie README).
+- **Inward:** `--inward` (default 0.5 mm) stops the surface sinking toward the body, which would let skin poke
+  through.
+- **Repairs first:** before decimating it merges vertices within 0.01 mm (as the build does), drops degenerate
+  triangles, removes folded triangle pairs (fins) and small pockets stuck on a shared edge, and turns inside-out
+  pieces the right way out.
+- **Closed result:** afterwards it stops unless the mesh is closed, with no edge shared by three or more triangles.
+- **Per-vertex tolerance:** an optional `TOLV` array gives a tighter `--tol` per vertex.
+
+The Ghillie pack (`packs/GhillieArmor/scripts/slim_export.py`, `slim_import.py`, README "Slimming") shows the round
+trip:
+
+1. Export each garment from the fitting file to `.npz` (positions, triangles, corner UVs, material and smooth flags).
+2. Run `python tools/uv_decimate.py in.npz out.npz --tol 0.003 --texels 4096 --seam-px 2`. Tolerances used there:
+   - 3 mm on suit and hood;
+   - 1.5 mm on the face mask and boots;
+   - 0.75 mm on the gloves.
+3. Import the result into a copy of the fitting file. Vertex groups come back by name.
+4. Set `"single_sided": true` on the items.
+
+Check the result before shipping:
+
+- Render before/after with the textures on: look for skin poking through (the `--inward` limit).
+- Sample points across every new triangle's UVs: they should fall outside the original islands no more often, and
+  no deeper, than the original mesh's own samples do.
+- Measure the jute anchors against the new surface. The cards are kept and pick their weights from the nearest new
+  vertex.
+
+A closed, outward-wound garment drawn single-sided never shows the background: from outside, every ray that hits it
+crosses as many front faces as back faces, so there is always a front face to draw. Where the inner wall pokes out
+through the outer wall, culling it reveals the outer wall behind, so the texture stays right. So a culled-vs-unculled
+render diff counts those swaps, not holes. To look for real holes, render the garment alone, culled, on a green
+background (`tools/pose_test.py` with `VC_NOBODY=1 VC_GREEN=1 VC_CULL=1`): green inside its unculled silhouette is a
+hole. The build's closed-surface check already rules that out.
+
+`tools/shell_repair.py` pushes such an inner wall back behind the outer wall. It only matters for a two-sided
+garment, whose inward copy shows the inner wall there; don't run it on a single-sided one.
+
+Blender's own Decimate opens holes, crosses UV islands and crushes small parts, so don't use it on a textured
+garment.
 
 ## C. Your own Unity pipeline: the conventions
 
@@ -169,7 +403,7 @@ If you build bundles yourself, Visible Clothing still works with them when you f
   - `_BumpMap` = normal map (texture type Normal map),
   - `_DetailMask` = RMOE, linear: **R** roughness, **G** metallic, **B** ambient occlusion, **A** emission.
   Model double-sided cloth with real back faces (the shader culls back faces), except `Cloth` meshes (drawn both sides).
-- **First person**: in the chest-slot mesh, set vertex colour **r = 1** on vertices that must disappear in first
+- **First person**: in the chest-slot mesh, set vertex color **r = 1** on vertices that must disappear in first
   person (collar, shoulders); triangles with any such vertex are removed in first person.
 - **Hats**: one blend shape per head, named race + 2-digit variant in lower case (`asian01` ... `white04`), each
   moving the hat from your fitted shape (fitted on the White 04 head) by that head's offset from White 04. A shape

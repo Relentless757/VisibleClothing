@@ -94,9 +94,21 @@ def load_body(sex, head="env"):
 
 def import_garment(item, path=None):
     before = set(bpy.data.objects)
-    bpy.ops.import_scene.fbx(filepath=path or vc_pack.model_path(item))
+    path = path or vc_pack.model_path(item)
+    if path.lower().endswith((".glb", ".gltf")):
+        # Tripo's GLB: Y-up, front +Z; Blender's importer turns that into Z-up, front -Y - the same frame the FBX
+        # import lands in, so the turn below applies to both
+        bpy.ops.import_scene.gltf(filepath=path)
+    else:
+        bpy.ops.import_scene.fbx(filepath=path)
     obs = [o for o in bpy.data.objects if o not in before and o.type == "MESH"]
     assert obs, f"{item}: no mesh in {path or vc_pack.model_path(item)}"
+    for o in obs:   # GLB/FBX parent empties (Tripo's RootNode): keep the world placement, drop the parent
+        mw = o.matrix_world.copy()
+        o.parent = None
+        o.matrix_world = mw
+    for o in [o for o in bpy.data.objects if o not in before and o.type == "EMPTY"]:
+        bpy.data.objects.remove(o)
     if len(obs) > 1:   # a model made of several meshes: one garment object
         for o in bpy.context.selected_objects:
             o.select_set(False)
@@ -113,6 +125,14 @@ def import_garment(item, path=None):
     ob.select_set(True)
     bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     ob.data.transform(Matrix.Rotation(math.pi, 4, "Z"))
+    clip = ((vc_pack.items() or {}).get(item) or {}).get("clip_z")
+    if clip:   # pack option: keep only the faces whose center is in [zmin, zmax] of the raw model (one model split
+        bm = bmesh.new(); bm.from_mesh(ob.data)   # into two items, e.g. a jumpsuit into a shirt + merged pants)
+        cut = [f for f in bm.faces if not clip[0] <= f.calc_center_median().z <= clip[1]]
+        bmesh.ops.delete(bm, geom=cut, context="FACES")
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+        bm.to_mesh(ob.data); bm.free(); ob.data.update()
+        print(f"  {item}: kept faces with center z in {clip} ({len(ob.data.polygons)} faces)")
     return ob
 
 
