@@ -105,21 +105,32 @@ def merge_target(item):
 
 
 def model_path(item):
+    """The item's model: pack.json "model", else models/<id>.fbx, else models/<id>.glb (Tripo's GLB export)."""
     its = items()
     rel = (its or {}).get(item, {}).get("model") if its else None
     if rel:
         return os.path.join(PACK_DIR, rel)
-    return os.path.join(MODELS, item + ".fbx")
+    fbx = os.path.join(MODELS, item + ".fbx")
+    glb = os.path.join(MODELS, item + ".glb")
+    return glb if not os.path.exists(fbx) and os.path.exists(glb) else fbx
 
 
 def texture_dir(item):
-    """Folder holding the item's PBR maps (Tripo's <model>.fbm layout), or None."""
+    """Folder holding the item's PBR maps (Tripo's <model>.fbm layout), or None. A .glb model's maps are pulled out
+    of the GLB into build/glb_textures/<id>/ (tools/glb_textures.py) the first time they are needed."""
     its = items()
     rel = (its or {}).get(item, {}).get("textures") if its else None
     if rel:
         return os.path.join(PACK_DIR, rel)
-    d = os.path.splitext(model_path(item))[0] + ".fbm"
-    return d if os.path.isdir(d) else None
+    mp = model_path(item)
+    d = os.path.splitext(mp)[0] + ".fbm"
+    if os.path.isdir(d):
+        return d
+    if mp.lower().endswith(".glb") and os.path.exists(mp):
+        import glb_textures
+        base = os.path.join(PACK_DIR, "build") if PACK else os.path.join(BASE_WORK)
+        return glb_textures.ensure(mp, os.path.join(base, "glb_textures", item))
+    return None
 
 
 def out_dirs():

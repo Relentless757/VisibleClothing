@@ -36,7 +36,7 @@ def place_raw(item, B):
     G = vb.verts_np(ob)
     lo, hi = G.min(0), G.max(0)
     head, hips, foot = np.array(B["Head"]), np.array(B["Hips"]), np.array(B["LeftFoot"])
-    target = {   # (centre, height)
+    target = {   # (center, height)
         "head": (head + [0, 0.01, 0.07], 0.26),
         "outfit": (np.array(B["Spine2"]) + [0, 0, -0.05], 0.62),
         "shirt": (np.array(B["Spine2"]) + [0, 0, -0.05], 0.62),
@@ -75,7 +75,7 @@ def garment_from_json(item):
     d = json.load(open(os.path.join(OUT, f"{item}_male.json")))
     verts, tris, uvs = [], [], []
     for p in d["parts"]:  # garment + optional cloth pieces (drawstrings) in one object
-        if p["part"] == "lining":   # generated again on rebuild (seam lining), not hand-fitted
+        if p["part"] in ("lining", "jute"):   # generated again on rebuild (seam lining; jute: tools/jute_cards.py)
             continue
         base = len(verts)
         verts += [vb.u2b(v) for v in p["verts"]]

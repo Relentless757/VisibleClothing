@@ -4,6 +4,7 @@ Catches what rest-pose previews can't: gaps opening at the shoulder, gloves ball
 blender -b --factory-startup -P tools/pose_test.py -- <sex> <out_prefix> <pose> <cx,cy,cz> <size> <Item[+Item]> [dir ...]
 poses: rest | arms_forward | arms_up | fist | head_turn | aim (arms forward + fists + head turn) | stride | crouch | wrist_back | wrist_down
 Positions/dirs are Blender coords (character faces +Y, left = -X).
+Env: VC_NOBODY=1 garment only, VC_GREEN=1 (with VC_NOBODY) green background, VC_CULL=1 back faces culled as in game (green inside the unculled silhouette = a hole).
 """
 import sys, os, json, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -132,11 +133,15 @@ if os.environ.get("VC_NOBODY"):   # garment only: tells a hole in the garment fr
     for ob in parts.values():
         ob.hide_render = True
 for it in items:
-    d = json.load(open(os.path.join(vb.WORK, "out", f"{it}_{sex}.json")))
+    d = json.load(open(os.path.join(pj.OUT, f"{it}_{sex}.json")))   # the pack's build/out with VC_PACK
     obs = pj.clothing_obj(it, sex)
     for ob, p in zip(obs, d["parts"]):
         V = lbs(np.array(p["verts"]), p["weights"])
         vb.set_verts(ob, [vb.u2b(v) for v in V])
+        if os.environ.get("VC_CULL") and p["part"] != "jute":   # back faces unseen, like the game's shader (jute is
+            for m in ob.data.materials:                            # two-sided): green showing through is a hole
+                if m:
+                    m.use_backface_culling = True
 sc = bpy.context.scene; sc.render.engine = "BLENDER_EEVEE"; sc.render.resolution_x = sc.render.resolution_y = 460
 w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; w.node_tree.nodes["Background"].inputs[1].default_value = 1.2
 if os.environ.get("VC_GREEN") and os.environ.get("VC_NOBODY"):   # holes in the garment show green

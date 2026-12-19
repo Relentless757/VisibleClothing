@@ -12,6 +12,11 @@ For every object in "Clothing Male" (optionally only the named items):
     (region labels smoothed over the garment, so a sleeve hanging next to the ribs still follows the arm)
   - female: an object of the same name in "Clothing Female" is used as is; otherwise the male fit is moved
     by the female-minus-male body difference
+  - cloth (pack item "cloth": {"group", "freedom", "max_distance"}): the faces in the vertex group become a Unity
+    Cloth child mesh, each vertex free to move freedom x max_distance (0 = pinned); see cloth_faces()
+  - jute: an object <Item>_Jute next to the garment (tools/jute_cards.py: strand cards over a ghillie garment) becomes
+    the item's "jute" part, an alpha-cut child mesh. Each card vertex follows its anchor (the garment point under it):
+    that point's skin weights, its clean-up moves and the female offset. Turn off its render icon to build without it.
 Writes _work/out/<Item>_{male,female}.json + <Item>.png, then run tools/pack_unity.py and the Unity build.
 """
 import sys, os, json, shutil, math
@@ -38,13 +43,251 @@ def mirror_one_glove(d):
     """A glove model made for one hand: add the mirror image for the other hand (same UVs, faces flipped)."""
     V = np.asarray(d["V"])
     side = np.sign(np.median(V[:, 0]))
-    if not ((V[:, 0] * side) > -0.05).all():   # already holds both hands
+    # already holds both hands (a mirror-exact pair has median x 0, so its sign alone can't tell: RIOT gloves)
+    if side == 0 or not ((V[:, 0] * side) > -0.05).all():
         return d
     n = len(V)
     print(f"  one glove only: adding the mirrored {'right' if side < 0 else 'left'} hand")
-    return dict(d, V=np.vstack([V, V * [-1, 1, 1]]),
-                tris=list(d["tris"]) + [(a + n, c_ + n, b + n) for a, b, c_ in d["tris"]],
-                uvs=list(d["uvs"]) + [[u[0], u[2], u[1]] for u in d["uvs"]])
+    out = dict(d, V=np.vstack([V, V * [-1, 1, 1]]),
+               tris=list(d["tris"]) + [(a + n, c_ + n, b + n) for a, b, c_ in d["tris"]],
+               uvs=list(d["uvs"]) + [[u[0], u[2], u[1]] for u in d["uvs"]])
+    J = d.get("jute")
+    if J and ((np.asarray(J["A"])[:, 0] * side) > -0.05).all():   # jute made on the one glove: mirror it too
+        JV, JA, m = np.asarray(J["V"]), np.asarray(J["A"]), len(J["V"])
+        out["jute"] = dict(J, V=np.vstack([JV, JV * [-1, 1, 1]]), A=np.vstack([JA, JA * [-1, 1, 1]]),
+                           tris=list(J["tris"]) + [(a + m, c_ + m, b + m) for a, b, c_ in J["tris"]],
+                           uvs=list(J["uvs"]) + [[u[0], u[2], u[1]] for u in J["uvs"]])
+    return out
+
+
+def cloth_faces(ob, me, cl):
+    """Faces of a cloth piece (pack item "cloth"), per loop triangle of me: 0 = rest of the garment, 1 = simulated,
+    2 = left out; plus each vertex's freedom (0..1, the vertex group cl["freedom"]).
+
+    A modeled flap has thickness: a closed thin slab (outer side, inner side, a rim). Unity Cloth moves every
+    particle on its own, so the two sides would drift through each other and flicker (the drawstrings did, see
+    MODLOG): only the OUTER side is simulated, drawn two-sided by the game's cloth shader. cl["outer"] (optional): a
+    vertex group holding exactly the outer side; the faces with all 3 corners in it are simulated, nothing guessed.
+
+    Otherwise the sides are worked out from the shape. Every slab face has its partner on the other side (a ray back
+    along its normal hits the slab within 8 mm). Facing away from the item's middle is NOT enough: a hem that turns
+    out into a horizontal lip has its underside facing away too (RIOT helmet: 200 triangles simulated twice). So it is
+    a two-coloring: faces meeting at a smooth edge pull toward the same side (weight edge length x cos^2 of the
+    angle, nothing past 90 degrees), a face and its partner toward opposite sides. Labels follow a maximum spanning
+    tree of those pulls (each patch through its strongest link), then any face its neighbors outvote flips; the side
+    facing away from the middle overall is the outer one. Faces with no pull at all (the rim) are left out, and of a
+    pair still both outside, the less supported face is dropped. A hit on a face that touches this one is a neighbor
+    across a sharp crease, not the other side: the ray looks past it. The build stops if more than 1% of the
+    triangles are doubled or a hole of more than 16 vertices opens in the sheet (every boundary loop but the longest
+    counts as a hole, so a closed ring such as a full collar stops the build too: not supported yet)."""
+    from collections import defaultdict, deque
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    gi = {g.name: g.index for g in ob.vertex_groups}
+    for k in ("group", "freedom", "outer"):
+        if cl.get(k) and cl[k] not in gi:
+            raise SystemExit(f"{ob.name}: cloth vertex group {cl[k]} not found ({sorted(gi)})")
+    if not cl.get("freedom"):
+        raise SystemExit(f"{ob.name}: cloth needs a \"freedom\" vertex group (0 = fixed .. 1 = loose)")
+    if len(me.vertices) != len(ob.data.vertices):
+        raise SystemExit(f"{ob.name}: modifiers change the vertex count; apply them so the cloth groups line up")
+    n = len(me.vertices)
+    ind, fr, outer_v = np.zeros(n, bool), np.zeros(n), np.zeros(n, bool)
+    for v in ob.data.vertices:
+        for g in v.groups:
+            if g.group == gi[cl["group"]] and g.weight > 0:
+                ind[v.index] = True
+            if g.group == gi[cl["freedom"]]:
+                fr[v.index] = g.weight
+            if cl.get("outer") and g.group == gi[cl["outer"]] and g.weight > 0:
+                outer_v[v.index] = True
+    V = np.array([v.co[:] for v in me.vertices])
+    T = np.array([tuple(lt.vertices) for lt in me.loop_triangles])
+    N = np.array([lt.normal[:] for lt in me.loop_triangles])
+    A = np.array([lt.area for lt in me.loop_triangles])
+    C = V[T].mean(1)
+    full = ind[T].all(1)
+    bvh = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(t) for t in T])
+    partner = np.full(len(T), -1)
+    for i in np.where(full)[0]:
+        # the face behind; a hit on a face touching this one is a neighbor across a sharp crease: look past it
+        o, left = Vector(C[i] - N[i] * 1e-5), 0.008
+        for _ in range(4):
+            loc, _n, hf, dist = bvh.ray_cast(o, Vector(-N[i]), left)
+            if hf is None:
+                break
+            if set(T[hf]) & set(T[i]):
+                o, left = loc - Vector(N[i]) * 1e-5, left - dist
+                continue
+            if full[hf]:
+                partner[i] = hf
+            break
+    lo, hi = V.min(0), V.max(0)
+    mid = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, V[ind, 2].max()])   # item middle, at the flap's top
+    outdot = ((C - mid) * N).sum(1)
+    idx = np.where(full)[0]
+    pos = {int(f): k for k, f in enumerate(idx)}
+    edges = defaultdict(list)                       # mesh edge -> slab faces using it
+    for f in idx:
+        t = T[f]
+        for a_, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            edges[(min(a_, b_), max(a_, b_))].append(int(f))
+    links = []                                      # (weight, face a, face b, +1 same side / -1 opposite)
+    for (a_, b_), fs in edges.items():
+        if len(fs) == 2:
+            w = float(np.linalg.norm(V[a_] - V[b_])) * max(0.0, float(N[fs[0]] @ N[fs[1]])) ** 2
+            if w > 0:
+                links.append((w, pos[fs[0]], pos[fs[1]], 1))
+    for f in idx:
+        if partner[f] >= 0:
+            links.append((float(np.sqrt(A[f])), pos[int(f)], pos[int(partner[f])], -1))
+    m = len(idx)
+    nbr = defaultdict(list)
+    for w, a_, b_, sg in links:
+        nbr[a_].append((b_, w * sg)); nbr[b_].append((a_, w * sg))
+    if cl.get("outer"):
+        sel_k = outer_v[T[idx]].all(1)
+        how = f"vertex group {cl['outer']}"
+    else:
+        par = list(range(m))
+        def root(q):
+            while par[q] != q:
+                par[q] = par[par[q]]; q = par[q]
+            return q
+        tree = defaultdict(list)
+        for w, a_, b_, sg in sorted(links, key=lambda l: -l[0]):
+            ra, rb = root(a_), root(b_)
+            if ra != rb:
+                par[ra] = rb
+                tree[a_].append((b_, sg)); tree[b_].append((a_, sg))
+        x = np.zeros(m)
+        for s0 in range(m):
+            if x[s0] or s0 not in nbr:
+                continue
+            x[s0] = 1
+            dq = deque([s0])
+            while dq:
+                u = dq.popleft()
+                for v_, sg in tree[u]:
+                    if not x[v_]:
+                        x[v_] = x[u] * sg; dq.append(v_)
+        pull = lambda u: sum(w * x[v_] for v_, w in nbr[u])
+        for _ in range(100):
+            changed = 0
+            for u in range(m):
+                s_ = np.sign(pull(u))
+                if s_ and s_ != x[u]:
+                    x[u] = s_; changed += 1
+            if not changed:
+                break
+        # each tree piece (a separate flap) gets its own orientation
+        Af, Of = A[idx], outdot[idx]
+        piece = np.array([root(k) for k in range(m)])
+        for r in np.unique(piece):
+            k = piece == r
+            if (Af * Of)[k & (x > 0)].sum() < (Af * Of)[k & (x < 0)].sum():
+                x[k] = -x[k]
+        sel_k = x > 0
+        for f in idx:                               # a pair still both outside: drop the less supported face
+            p_ = partner[f]
+            if p_ >= 0 and sel_k[pos[int(f)]] and sel_k[pos[int(p_)]]:
+                a_, b_ = pos[int(f)], pos[int(p_)]
+                sel_k[a_ if x[a_] * pull(a_) < x[b_] * pull(b_) else b_] = False
+        how = "sides worked out from the shape"
+    outer = np.zeros(len(T), bool)
+    outer[idx[sel_k]] = True
+    if not cl.get("outer"):
+        # notches: a crinkled hem has folds past 90 degrees, so a small patch there gets no pull from its neighbors
+        # and can land on the wrong side (its outer face left out = a hole, the face behind it kept). A left-out
+        # slab face with 2+ edges on kept faces that face its way is taken in, and what lies behind it dropped
+        # unless that is itself held by 2+ kept neighbors (a hem folded onto itself: both stay, no new hole).
+        ef = defaultdict(list)
+        for f in idx:
+            t = T[f]
+            for a_, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                ef[(min(a_, b_), max(a_, b_))].append(int(f))
+        behind = defaultdict(set)
+        for f in idx:
+            if partner[f] >= 0:
+                behind[int(f)].add(int(partner[f])); behind[int(partner[f])].add(int(f))
+        for _ in range(20):
+            changed = 0
+            for f in idx:
+                if outer[f]:
+                    continue
+                t = T[f]
+                nb = [g for a_, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))
+                      for g in ef[(min(a_, b_), max(a_, b_))] if g != f and outer[g]]
+                if len(nb) >= 2 and np.mean([N[f] @ N[g] for g in nb]) > 0:
+                    outer[f] = True; changed += 1
+                    for g in behind[int(f)]:
+                        tg = T[g]
+                        held = sum(1 for a_, b_ in ((tg[0], tg[1]), (tg[1], tg[2]), (tg[2], tg[0]))
+                                   for h in ef[(min(a_, b_), max(a_, b_))] if h != g and h != f and outer[h])
+                        if held < 2:
+                            outer[g] = False
+            if not changed:
+                break
+    # stray specks: keep the big pieces only, joined across shared EDGES (a sliver hanging on one vertex would
+    # swing like a loose ball joint in Unity Cloth)
+    fpar = {int(f): int(f) for f in np.where(outer)[0]}
+    def froot(a_):
+        while fpar[a_] != a_:
+            fpar[a_] = fpar[fpar[a_]]; a_ = fpar[a_]
+        return a_
+    eface = {}
+    for f in list(fpar):
+        t = T[f]
+        for a_, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            e = (min(a_, b_), max(a_, b_))
+            if e in eface:
+                ra, rb = froot(f), froot(eface[e])
+                if ra != rb:
+                    fpar[ra] = rb
+            else:
+                eface[e] = f
+    size = defaultdict(int)
+    for f in fpar:
+        size[froot(f)] += 1
+    big = max(size.values()) if size else 0
+    specks = sorted(size[r] for r in size if size[r] < 0.05 * big)
+    for f in list(fpar):
+        if size[froot(f)] < 0.05 * big:
+            outer[f] = False
+    # checks: doubled triangles and holes in the sheet
+    dbl = int(sum(1 for f in np.where(outer)[0] if partner[f] >= 0 and outer[partner[f]]))
+    be = defaultdict(int)
+    for t in T[outer]:
+        for a_, b_ in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            be[(min(a_, b_), max(a_, b_))] += 1
+    bn = defaultdict(list)
+    for (a_, b_), c_ in be.items():
+        if c_ == 1:
+            bn[a_].append(b_); bn[b_].append(a_)
+    seen, loops = set(), []
+    for s0 in bn:
+        if s0 in seen:
+            continue
+        st, k = [s0], 0
+        seen.add(s0)
+        while st:
+            u = st.pop(); k += 1
+            for w_ in bn[u]:
+                if w_ not in seen:
+                    seen.add(w_); st.append(w_)
+        loops.append(k)
+    loops.sort(reverse=True)
+    holes = loops[1:]
+    flag = np.where(full, 2, 0)
+    flag[outer] = 1
+    used = np.unique(T[outer])
+    print(f"  {ob.name}: cloth {cl['group']} ({how}): {int(outer.sum())} outer-side triangles simulated ({len(used)} "
+          f"verts, {int((fr[used] <= 0).sum())} pinned), {int((flag == 2).sum())} inner-side / rim triangles left out; "
+          f"{dbl} doubled, {len(holes)} small holes {holes[:8]}, {len(specks)} specks dropped {specks[:8]}")
+    if not outer.any() or dbl > 0.01 * outer.sum() or (holes and holes[0] > 16):
+        raise SystemExit(f"{ob.name}: the cloth piece's outer side isn't clean ({dbl} triangles doubled, holes {holes[:8]}). "
+                         f"Mark it by hand: a vertex group with the outer side only, as \"outer\" in the item's \"cloth\"")
+    return dict(face_flag=flag.tolist(), cloth_free=fr.tolist())
 
 
 def grab(collection, only):
@@ -54,10 +297,15 @@ def grab(collection, only):
     if not c:
         return got
     dg = bpy.context.evaluated_depsgraph_get()
+    jutes = {}
     for ob in c.all_objects:
         if ob.type != "MESH":
             continue
         name = ob.name.split(".")[0]
+        if name.endswith("_Jute"):
+            if (not only or name[:-5] in only) and not ob.hide_render:
+                jutes[name[:-5]] = grab_jute(ob, dg)
+            continue
         if only and name not in only:
             continue
         if name in got and (ob.hide_get() or not got[name]["visible"]):
@@ -85,8 +333,87 @@ def grab(collection, only):
             if img:
                 break
         got[name] = dict(V=V, tris=tris, uvs=uvs, img=img, visible=not ob.hide_get(), obj=ob.name)
+        cl = (fit.CFG.get(name) or {}).get("cloth")
+        if cl:
+            got[name].update(cloth_faces(ob, me, cl))
         ev.to_mesh_clear()
+    for item, J in jutes.items():
+        if item in got:
+            got[item]["jute"] = J
+            print(f"  {item}: jute {len(J['V'])} verts, {len(J['tris'])} tris")
+        else:
+            print(f"  {item}_Jute: no garment {item} in {collection}, skipped")
     return got
+
+
+def grab_jute(ob, dg):
+    """An <Item>_Jute object (tools/jute_cards.py): cards in world space with their anchors (attribute vc_anchor, the
+    garment point under each vertex, world space) and the atlas texture."""
+    ev = ob.evaluated_get(dg)
+    me = ev.to_mesh()
+    an = me.attributes.get("vc_anchor")
+    if an is None or an.domain != "POINT":
+        raise SystemExit(f"{ob.name}: no vc_anchor attribute - make it with tools/jute_cards.py")
+    A = np.zeros(len(me.vertices) * 3, np.float32)
+    an.data.foreach_get("vector", A)
+    A = np.asarray(A, float).reshape(-1, 3)
+    M = FROM_BLEND @ ob.matrix_world
+    me.transform(M)
+    me.calc_loop_triangles()
+    R = np.array(FROM_BLEND.to_3x3())
+    A = A @ R.T                                     # anchors are world positions: only FROM_BLEND applies
+    V = np.array([v.co[:] for v in me.vertices])
+    uvl = me.uv_layers.active.data if me.uv_layers.active else None
+    if uvl is None:
+        raise SystemExit(f"{ob.name}: no UV map")
+    tris, uvs = [], []
+    for lt in me.loop_triangles:
+        tris.append(tuple(lt.vertices))
+        uvs.append([tuple(uvl[li].uv) for li in lt.loops])
+    img = None
+    for m in ob.material_slots:
+        if m.material and m.material.node_tree:
+            for n in m.material.node_tree.nodes:
+                if n.type == "TEX_IMAGE" and n.image:
+                    img = bpy.path.abspath(n.image.filepath, library=n.image.library)
+                    break
+        if img:
+            break
+    ev.to_mesh_clear()
+    if not img or not os.path.exists(img):
+        raise SystemExit(f"{ob.name}: its material has no atlas image on disk ({img})")
+    return dict(V=V, A=A, tris=tris, uvs=uvs, img=img, obj=ob.name)
+
+
+def jute_part(item, J, g, pre, w):
+    """The jute cards as an exported part: every vertex takes its anchor's garment vertex (nearest, in the garment as
+    read) for skin weights, follows that vertex's clean-up move, and is lit with the garment's normal there (a fuzzy
+    layer, not flat strips). Also returns the anchor vertex per card vertex (female derivation)."""
+    from mathutils.kdtree import KDTree
+    kd = KDTree(len(pre))
+    for i, v in enumerate(pre):
+        kd.insert(v, i)
+    kd.balance()
+    A = np.asarray(J["A"], float)
+    ai = np.array([kd.find(a)[1] for a in A])
+    G = vb.verts_np(g)
+    D = (G - pre)[ai]
+    V, A = np.asarray(J["V"], float) + D, A + D
+    N = np.array([g.data.vertices[i].normal[:] for i in ai])
+    if np.mean(np.einsum("ij,ij->i", N, V - A)) < 0:   # the garment's normals face in: the cards are outside
+        N = -N
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
+    uv = np.zeros((len(V), 2))
+    for t, us in zip(J["tris"], J["uvs"]):
+        for vi, u in zip(t, us):
+            uv[vi] = u
+    used = sorted(set(i for t in J["tris"] for i in t))
+    remap = {o: k for k, o in enumerate(used)}
+    sw = lambda P: [[float(P[i][0]), float(P[i][2]), float(P[i][1])] for i in used]   # Blender -> Unity axes
+    part = dict(part="jute", texture=f"{item}_jute.png", verts=sw(V), normals=sw(N),
+                uv=[[float(uv[i][0]), float(uv[i][1])] for i in used], weights=[w[ai[i]] for i in used],
+                tris=[[remap[t[0]], remap[t[2]], remap[t[1]]] for t in J["tris"]], anchor=sw(A))
+    return part, ai
 
 
 def build(name, d):
@@ -96,6 +423,9 @@ def build(name, d):
     flat = [uv for tri in d["uvs"] for uv in tri]
     uvl.data.foreach_set("uv", np.array(flat).reshape(-1))
     me.update()
+    if "face_flag" in d:   # cloth piece (cloth_faces): ride along as mesh attributes through the weld below
+        me.attributes.new("vc_cloth", "INT", "FACE").data.foreach_set("value", np.asarray(d["face_flag"], np.int32))
+        me.attributes.new("vc_free", "FLOAT", "POINT").data.foreach_set("value", np.asarray(d["cloth_free"], np.float32))
     # a raw import (e.g. a Tripo FBX) splits verts along UV seams: weld them (UVs live on the loops and stay), or
     # weight smoothing stops at every seam and the seams crack when the garment moves
     bm = bmesh.new(); bm.from_mesh(me)
@@ -119,8 +449,8 @@ def regions(g, surf, nb, iters=6):
         new = lab.copy()
         for i, x in enumerate(nb):
             if x:
-                vals = list(lab[x]) + [lab[i]]
-                new[i] = max(set(vals), key=vals.count)
+                vals = [lab[i]] + list(lab[x])   # a tie keeps the vertex's own label (not string-hash order: see geo_garment)
+                new[i] = max(vals, key=vals.count)
         lab = new
     return lab
 
@@ -136,6 +466,11 @@ def process(item, male, female, raw):
     tex = f"{item}.png"
     if male["img"] and os.path.exists(male["img"]):
         shutil.copy2(male["img"], os.path.join(OUT, tex))
+    jtex = os.path.join(OUT, f"{item}_jute.png")
+    if male.get("jute"):
+        shutil.copy2(male["jute"]["img"], jtex)
+    elif os.path.exists(jtex):
+        os.remove(jtex)      # jute removed from the fitting file: no stale atlas for pack_unity
     todo = [("male", male), ("female", female)]
     while todo:
         sex, d = todo.pop(0)
@@ -161,7 +496,7 @@ def process(item, male, female, raw):
                     and np.abs(G0[ix, 0]).max() < 0.09 and G0[ix, 1].mean() > 0.0]
             c["_free"] = np.concatenate(free) if free else None
         pre = vb.verts_np(g)
-        if raw:   # the shape exactly as modelled; weights the same way as the automatic fit
+        if raw:   # the shape exactly as modeled; weights the same way as the automatic fit
             anchors = [(lambda r: r[2] if r else None)(surf.nearest(v, {reg[i]})) for i, v in enumerate(pre)]
             if kind in ("outfit", "shirt") and c.get("over_gloves", True):
                 # the one clean-up raw shirts still get: sleeve ends that are inside a glove go over it
@@ -192,8 +527,13 @@ def process(item, male, female, raw):
                 t = (t * t * (3 - 2 * t))[:, None]
                 vb.set_verts(g, G * (1 - t) + pre * t)
                 w = gg.garment_weights(g, surf, reg, c, kind, B, nb)
-        json.dump(dict(item=item, sex=sex, parts=gg.export_parts(g, w, tex, c)),
-                  open(os.path.join(OUT, f"{item}_{sex}.json"), "w"))
+        parts_out = gg.export_parts(g, w, tex, c)
+        jai = None
+        if d.get("jute"):
+            jp, jai = jute_part(item, d["jute"], g, pre, w)
+            parts_out.append(jp)
+            print(f"  {item} {sex}: jute {len(jp['verts'])} verts, {len(jp['tris'])} tris")
+        json.dump(dict(item=item, sex=sex, parts=parts_out), open(os.path.join(OUT, f"{item}_{sex}.json"), "w"))
         if sex == "male" and female is None:
             # derive the female fit: same-topology parts move with the body; hands go by nearest point
             fparts, _, _ = vb.load_body("female", head="ref" if kind == "head" else "env")
@@ -209,6 +549,9 @@ def process(item, male, female, raw):
                 pf = surf.eval(a, fsurf)[0] if same else fsurf.nearest(pm, {reg[i]})[0]
                 F[i] = G[i] + (pf - pm)
             female = dict(d, V=F[widx])   # back to the un-welded vertex list the female mesh is rebuilt from
+            if jai is not None:           # the cards move with their anchors (pre -> clean-up -> female offset)
+                J, DF = d["jute"], (F - pre)[jai]
+                female["jute"] = dict(J, V=np.asarray(J["V"]) + DF, A=np.asarray(J["A"]) + DF)
         print(f"{item} {sex}: {len(d['V'])} verts")
 
 
@@ -222,8 +565,14 @@ def main():
     for item in [i for i in males if i not in fit.CFG]:
         print(f"  {item}: not in {'pack.json' if vb.vc_pack.PACK else 'tools/fit.py'}, skipped")
         males.pop(item)
-    # layer order: what a garment layers against must be fitted first (shoes, gloves, pants -> shirts -> hats)
-    rank = lambda it: (vb.vc_pack.KIND_ORDER.index(fit.CFG[it]["kind"]), it)
+    # layer order: what a garment layers against must be fitted first (shoes, gloves, pants -> shirts -> hats); an
+    # item's "over" list comes before it even across kinds (boots fitted over tucked-in pants)
+    def rank(it, seen=()):
+        r = vb.vc_pack.KIND_ORDER.index(fit.CFG[it]["kind"])
+        for o in fit.CFG[it].get("over", []):
+            if o in fit.CFG and o not in seen:
+                r = max(r, rank(o, seen + (it,))[0] + 0.5)
+        return (r, it)
     for item, m in sorted(males.items(), key=lambda kv: rank(kv[0])):
         process(item, m, females.get(item), raw)
     print("DONE", len(males), "items")

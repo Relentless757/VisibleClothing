@@ -5,7 +5,7 @@ blender -b --factory-startup -P tools/make_garment.py -- <Item> <male|female> [-
 For each body part the garment covers (body / hands / feet / head):
   1. copy that vanilla part, inflate it along its normals by `offset`
   2. keep only faces that a ray along the normal finds garment near (BVH)
-  3. remap the kept faces' UVs to fill 0..1, then Cycles-bake the garment's colour (selected-to-active)
+  3. remap the kept faces' UVs to fill 0..1, then Cycles-bake the garment's color (selected-to-active)
      plus a coverage mask (-> alpha cutout)
   4. weights are the vanilla part's own skin weights, so the clothing deforms exactly like the skin
 Output: _work/out/<Item>_<sex>.json + one PNG per part.
@@ -142,7 +142,7 @@ def bake(sources, target, size, mode):
 
 
 def dilate(rgb, mask, steps=12):
-    """Bleed colour outward from covered texels so mip-mapped cutout edges don't go dark."""
+    """Bleed color outward from covered texels so mip-mapped cutout edges don't go dark."""
     rgb = rgb.copy()
     m = mask.copy()
     for _ in range(steps):
@@ -294,7 +294,7 @@ def main():
         if len(union) < 20:
             bpy.data.objects.remove(ob)
             continue
-        keep_only(ob, sorted(union))  # indices change: rebuild face sets by centre lookup
+        keep_only(ob, sorted(union))  # indices change: rebuild face sets by center lookup
         normalise_uvs(ob)
         # re-derive region membership on the trimmed mesh
         dom = dominant_bones(ob)

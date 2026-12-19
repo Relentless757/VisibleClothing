@@ -1,0 +1,4 @@
+Key,File,Type,UsedInMainMenu,NoTranslate,english
+buffVCStillHiddenName,buffs,Buff,,,Hidden
+buffVCStillHiddenDesc,buffs,Buff,,,"Crouched and holding still: no one can see or hear you. Move, look around, stand up, make a noise, hurt something, or get spotted, and you are back in sight."
+buffVCStillHiddenTooltip,buffs,Buff,,,Hidden

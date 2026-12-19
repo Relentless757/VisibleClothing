@@ -11,7 +11,7 @@ import numpy as np
 import bpy
 from mathutils import Vector
 
-OUT = os.path.join(vb.WORK, "out")
+OUT = vb.vc_pack.OUT   # _work/out, or the pack's build/out with VC_PACK
 
 
 def clothing_obj(item, sex):

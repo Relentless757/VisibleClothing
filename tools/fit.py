@@ -15,7 +15,7 @@ TORSO = ["Hips", "Spine", "Spine1", "Spine2", "Spine3"]
 CFG = {
     "ClothingOutfitT1": dict(kind="outfit", hem=0.03, top_dz=0.0, over=["ClothingPantsT1"]),
     # sleeved shirts: landmarks in the raw garment frame (after import_garment), read off tools/raw_grid.py
-    # chest = (half width at z), shoulder = joint-ish point (x, z), cuff = sleeve end centre (x, z), hem/neck z
+    # chest = (half width at z), shoulder = joint-ish point (x, z), cuff = sleeve end center (x, z), hem/neck z
     "ClothingOutfitT2": dict(kind="shirt", over=["ClothingPantsT2"], seam_lining=True, chest=(0.25, 0.45), shoulder=(0.25, 0.60), cuff=(0.44, 0.07), hem=0.03, neck=0.66, shoulder_top=(0.27, 0.64), armpit=(0.25, 0.43)),
     "ClothingOutfitT3": dict(kind="shirt", under=["ClothingPantsT3"], chest=(0.22, 0.45), shoulder=(0.24, 0.66), cuff=(0.47, 0.25), hem=0.02, neck=0.76, shoulder_top=(0.26, 0.71), armpit=(0.23, 0.50), side_line=(0.23, 0.02), pit_radius=0.17),
     # pants: merged into the matching ClothingOutfit piece at bundle time

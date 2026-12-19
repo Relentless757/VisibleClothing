@@ -1,6 +1,6 @@
 import sys
 from PIL import Image, ImageDraw
-# img, cx, cz (world centre of the view, horizontal & vertical), size (ortho), horiz axis sign, out
+# img, cx, cz (world center of the view, horizontal & vertical), size (ortho), horiz axis sign, out
 p, cx, cz, size, sgn, out = sys.argv[1], float(sys.argv[2]), float(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5]), sys.argv[6]
 im = Image.open(p).convert("RGB"); W = im.width; d = ImageDraw.Draw(im)
 px = W / size
