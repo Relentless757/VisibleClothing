@@ -170,16 +170,17 @@ def features(pack_dir, item, size=None):
     F.tri = np.where(F.mask, keep[ti], -1)
     F.comp = np.where(F.mask, comp_all[keep[ti]], -1)
     F.island = np.where(F.mask, isl_all[keep[ti]], -1)
-    folder = vc_pack.texture_dir(item)
+    tex_item = vc_pack.texture_item(item)     # "texture_from": drawn with another item's texture
+    folder = vc_pack.texture_dir(tex_item)
     m = prep_textures.find(folder) if folder else {}
-    alb_src = m.get("albedo") or os.path.join(vc_pack.OUT, f"{item}.png")
+    alb_src = m.get("albedo") or os.path.join(vc_pack.OUT, f"{tex_item}.png")
     F.alb = np.asarray(Image.open(alb_src).convert("RGB").resize((N, N), Image.LANCZOS), np.float32) / 255
     F.lum = F.alb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
     mx, mn = F.alb.max(2), F.alb.min(2)
     F.sat = (mx - mn) / (mx + 1e-4)
     F.trough = (np.asarray(Image.open(m["rough"]).convert("L").resize((N, N), Image.BILINEAR), np.float32) / 255
                 if "rough" in m else np.full((N, N), 0.8, np.float32))
-    nm = m.get("normal") or os.path.join(vc_pack.OUT, f"{item}_n.png")
+    nm = m.get("normal") or os.path.join(vc_pack.OUT, f"{tex_item}_n.png")
     if os.path.exists(nm):
         n = np.asarray(Image.open(nm).convert("RGB").resize((N, N), Image.BILINEAR), np.float32) / 127.5 - 1
         F.busy = ndimage.gaussian_filter(np.abs(n - ndimage.gaussian_filter(n, (2, 2, 0))).sum(2), 3)
@@ -336,7 +337,7 @@ def preview(pack_dir, item, views=None, out=None):
     script = os.path.join(tmp, "render.py")
     open(script, "w").write(_RENDER)
     fitted = os.path.join(vc_pack.OUT, f"{item}_male.json")
-    tex = os.path.join(vc_pack.OUT, f"{item}.png")
+    tex = os.path.join(vc_pack.OUT, f"{vc_pack.texture_item(item)}.png")
     r = subprocess.run([_blender(), "-b", "--factory-startup", "--python", script, "--", fitted, tex,
                         map_path(pack_dir, item), os.path.join(tmp, item), json.dumps(views)],
                        capture_output=True, text=True)

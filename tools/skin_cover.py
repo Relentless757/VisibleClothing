@@ -129,9 +129,14 @@ def pack_bits(hid):
 
 
 def garment_bvh(item, sex):
-    d = json.load(open(os.path.join(vc_pack.OUT, f"{item}_{sex}.json")))
+    """The garment as worn: its own parts and those of items merged into its prefab (pack.json "merge_into")."""
+    parts = json.load(open(os.path.join(vc_pack.OUT, f"{item}_{sex}.json")))["parts"]
+    for other in sorted(vc_pack.items() or {}):
+        if item in vc_pack.merge_targets(other):
+            parts = parts + json.load(open(os.path.join(vc_pack.OUT, f"{other}_{sex}.json")))["parts"]
+            print(f"    {item} {sex}: with {other} (merged into it)")
     V, T = [], []
-    for p in d["parts"]:
+    for p in parts:
         if p["part"] == "jute":     # see-through strand cards (tools/jute_cards.py) don't hide the skin
             continue
         o = len(V)

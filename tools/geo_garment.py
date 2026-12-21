@@ -792,7 +792,10 @@ def weight_setup(g, surf, reg, c, kind, B, nb):
       hem doesn't follow the thighs
     - pants: below the hips each side drops the other leg's bones (no crotch webbing in a stride)
     - gloves: glove fingers take only that finger's bones; palm / back / cuff only hand, forearm and palm (base)
-      bones, so a fist curls the fingers without ballooning the palm; the transition zone keeps the skin's blend"""
+      bones, so a fist curls the fingers without ballooning the palm; the transition zone keeps the skin's blend
+    - vests (pack option "vest": true, e.g. a plate carrier worn over a shirt item): the torso skin under every vertex,
+      without any arm bone (upper arm, forearm, hand or their helpers, the deltoid ones too), so the panels at the
+      sides and the armholes stay on the body when an arm lifts; the straps ride the spine and collarbones"""
     G = vb.verts_np(g)
     anchors, filt = [], []
     FW = c.get("_fingerW")
@@ -808,7 +811,7 @@ def weight_setup(g, surf, reg, c, kind, B, nb):
         r_ = str(reg[i])
         f = None
         u = 0.0
-        if kind in ("outfit", "shirt") and c.get("legs") and not r_.startswith("arm"):
+        if kind in ("outfit", "shirt") and c.get("legs") and not r_.startswith("arm") and not c.get("vest"):
             # one-piece outfit with trouser legs (pack option "legs": true): below the hips it is skinned like pants,
             # and over LEGS_BLEND above them it blends from that into the torso skinning. By height only: a hard
             # switch (at the hip line, or between leg- and torso-region verts) creased the seat in a crouch.
@@ -821,6 +824,10 @@ def weight_setup(g, surf, reg, c, kind, B, nb):
             a = ([(ra[2], u)] if ra else []) + ([(rt[2], 1.0 - u)] if rt else [])
             other = "Right" if v[0] < 0 else "Left"     # Blender: the character's left is -X
             f = (lambda b, o=other: region_of_bone(b) != "leg" + o)
+        elif kind in ("outfit", "shirt") and c.get("vest"):
+            r = surf.nearest(v, {"torso"})
+            a = [(r[2], 1.0)] if r else []
+            f = lambda b: region_of_bone(b) == "torso"
         elif kind in ("outfit", "shirt"):
             # whole-body share: shoulder cap (deltoid) and right at the armpit, where sleeve and torso fabric must
             # move with the skin directly under them or skin shows between sleeve and side when the arm swings
@@ -975,8 +982,18 @@ def fp_safe_weights(weights, kind):
 def garment_weights(g, surf, reg, c, kind, B, nb):
     wa, wf = weight_setup(g, surf, reg, c, kind, B, nb)
     seam = 0.015 if kind in ("outfit", "shirt", "pants") else 0.0   # not gloves: neighbouring fingers are that close
-    W = skin(wa, surf, nb, smooth=1 if kind == "hands" else 3, filt=wf, fallback=weight_fallback(reg, kind),
+    fb = weight_fallback(reg, kind)
+    if kind in ("outfit", "shirt") and c.get("vest"):
+        n_fb = [0]
+
+        def fb(i):   # a vest vertex over skin weighted only to the arm (none expected): the chest
+            n_fb[0] += 1
+            return {"Spine2": 1.0}
+    W = skin(wa, surf, nb, smooth=1 if kind == "hands" else 3, filt=wf, fallback=fb,
              G=vb.verts_np(g), seam_r=seam)
+    if kind in ("outfit", "shirt") and c.get("vest"):
+        arm = sum(1 for ws in W if any(region_of_bone(b) != "torso" for b, _ in ws))
+        print(f"  vest: torso bones only ({n_fb[0]} vertices fell back to Spine2; {arm} with any other bone)")
     return fp_safe_weights(W, kind)
 
 
@@ -1050,6 +1067,7 @@ def glove_objs(sex):
     space). Long sleeves end over the back of the hand and must lie over whichever glove is worn."""
     items = [f"ClothingHandsT{t}" for t in (1, 2, 3)]
     items += [it for it, cf in (vb.vc_pack.items() or {}).items() if cf["kind"] == "hands"]
+    items += [x["id"] for p in vb.vc_pack.worn_with().values() for x in p["items"] if x["kind"] == "hands"]
     obs = [o for o in (fitted_obj(x, sex) for x in items) if o is not None]
     print(f"  gloves to lie over: {len(obs)}")
     return obs

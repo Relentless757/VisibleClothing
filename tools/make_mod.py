@@ -72,7 +72,7 @@ def items_xml(items):
         new = it.get("new_item")
         armor = AS and it["id"] in AS["pieces"]
         if new:
-            ext = armor_set.master(AS) if armor else new["extends"]
+            ext = armor_set.master(AS, it) if armor else new["extends"]
             props = [("Extends", ext), ("CustomIcon", new.get("icon", gi if armor else new["extends"]))]
             if new.get("icon_tint"):
                 props.append(("CustomIconTint", new["icon_tint"]))

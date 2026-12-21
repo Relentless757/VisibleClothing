@@ -19,6 +19,8 @@ Output, <dir>/dist/<name>/:
 - UIAtlases/: every pack's icons (a file in two packs stops the build);
 - ModInfo.xml (written last: tools/deploy.py treats a pack file newer than it as a stale combine) and README.txt.
 A file in a pack's mod folder that isn't one of these stops the build, so nothing is silently dropped.
+An armor set's "shared_pieces" (tools/armor_set.py: another pack's piece that also counts toward this set) are checked
+against the built items: the piece must exist in another pack, sit in that slot and list this set's ArmorGroup.
 
 tools/deploy.py installs the result and moves the packs it replaces (installed as separate mods) aside.
 """
@@ -112,6 +114,8 @@ def main():
                 else:
                     sys.exit(f"ABORT: {mod}/{rel}: combine_packs.py doesn't know this file; add it to the tool")
 
+    check_shared(root, packs)
+
     seen = {}
     for src, rel in copies:
         if rel in seen:
@@ -135,14 +139,14 @@ def main():
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
 
-    sets = [f"- {cfg_name(st)} {version_of(os.path.join(st, 'ModInfo.xml'))} (was the separate mod {mod})"
+    sets = [f"- {cfg_name(st)} {version_of(os.path.join(st, 'ModInfo.xml'))} (as a separate mod: {mod})"
             for _, mod, st in packs]
     readme = [f"{cfg['display_name']} {cfg['version']} by {cfg['author']}", "",
               cfg["description"], "",
               "For 7 Days to Die V3.2 and later. Requires the VisibleClothing mod, "
               f"{'.'.join(map(str, needs))} or later. Install: extract so you have",
-              f"Mods/{name}/ModInfo.xml next to Mods/VisibleClothing/. Remove the separate pack folders it replaces:",
-              ", ".join(mod for _, mod, _ in packs) + " (otherwise every item is defined twice).", "",
+              f"Mods/{name}/ModInfo.xml next to Mods/VisibleClothing/. Remove any of these separate pack folders",
+              "you have installed: " + ", ".join(mod for _, mod, _ in packs) + " (otherwise their items are defined twice).", "",
               "Sets:"] + sets
     open(os.path.join(out, "README.txt"), "w", encoding="utf-8", newline="").write(CRLF.join(readme) + CRLF)
     modinfo = (f'<?xml version="1.0" encoding="UTF-8"?>{CRLF}<xml>{CRLF}'
@@ -155,6 +159,47 @@ def main():
     open(os.path.join(out, "ModInfo.xml"), "w", encoding="utf-8", newline="").write(modinfo)
     n = sum(len(fs) for _, _, fs in os.walk(out))
     print(f"{name} {cfg['version']}: {len(packs)} packs, {n} files, {len(loc_rows)} localization rows -> {out}")
+
+
+SLOT_EQUIP = {"head": "Head", "outfit": "Chest", "hands": "Hands", "feet": "Feet"}
+
+
+def check_shared(root, packs):
+    """Every pack's armor_set "shared_pieces": built in another pack, in that slot, carrying this set's group."""
+    built = {}   # item name -> (mod, EquipSlot, [ArmorGroup...])
+    for _, mod, st in packs:
+        p = os.path.join(st, "Config", "items.xml")
+        if not os.path.exists(p):
+            continue
+        for it in ET.parse(p).getroot().iter("item"):
+            props = {q.get("name"): q.get("value") for q in it.findall("property")}
+            if "ArmorGroup" in props:
+                built[it.get("name")] = (mod, props.get("EquipSlot"), props["ArmorGroup"].split(","))
+    for pack, mod, _ in packs:
+        aset = json.load(open(os.path.join(root, pack, "pack.json"), encoding="utf-8")).get("armor_set") or {}
+        for slot, item in (aset.get("shared_pieces") or {}).items():
+            got = built.get(item)
+            if not got or got[0] == mod:
+                sys.exit(f"ABORT: {mod}: shared piece {item} is not an armor piece of another pack in this mod")
+            if got[1] != SLOT_EQUIP.get(slot):
+                sys.exit(f"ABORT: {mod}: shared piece {item} ({got[0]}) is worn on {got[1]}, not {slot}")
+            if aset["group"] not in got[2]:
+                sys.exit(f"ABORT: {mod}: shared piece {item} ({got[0]}) has ArmorGroup {','.join(got[2])}, "
+                         f"without {aset['group']}: add it to that piece's \"groups\" in its pack.json and rebuild")
+            print(f"  {mod}: {item} from {got[0]} counts toward {aset['group']} ({slot})")
+    # the other way round: a piece that also counts toward another set must be one of that set's shared_pieces, or
+    # the set's ArmorGroupCount goes past its size and the bonus (Equals n) can never come on
+    owner = {}   # group -> the shared pieces its set lists
+    for pack, mod, _ in packs:
+        aset = json.load(open(os.path.join(root, pack, "pack.json"), encoding="utf-8")).get("armor_set") or {}
+        if aset.get("group"):
+            owner[aset["group"]] = set((aset.get("shared_pieces") or {}).values())
+    for item, (mod, _, groups) in built.items():
+        for g in groups[1:]:
+            if g not in owner:
+                sys.exit(f"ABORT: {mod}: {item} counts toward {g}, which is no set's group in this mod")
+            if item not in owner[g]:
+                sys.exit(f"ABORT: {mod}: {item} counts toward {g}, but that set's \"shared_pieces\" doesn't list it")
 
 
 def cfg_name(st):

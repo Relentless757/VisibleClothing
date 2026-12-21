@@ -62,9 +62,14 @@ def render(pack, only):
             for l in m.node_tree.links:
                 if l.to_socket.name == "Base Color" and l.from_node.type == "TEX_IMAGE":
                     m.node_tree.nodes.active = l.from_node
-    for item, it in pack_items(pack).items():
-        if only and item not in only:
+    its = pack_items(pack)
+    for item, it in its.items():
+        if only and item not in only or it.get("merge_into"):   # merged into an outfit: no item, no icon of its own
             continue
+        # items merged into this one's prefab (pack.json "merge_into": pants, a shared shirt) are drawn with it
+        merged = [bpy.data.objects.get(k) for k, x in its.items()
+                  if item in ([x["merge_into"]] if isinstance(x.get("merge_into"), str) else x.get("merge_into") or [])]
+        merged = [o for o in merged if o is not None and o.name in visible]
         ob = bpy.data.objects.get(item)
         if ob is None or ob.name not in visible:
             print(f"!! {item}: no object of that name in the fitting file's active view layer, skipped")
@@ -74,7 +79,7 @@ def render(pack, only):
         jute = bpy.data.objects.get(item + "_Jute")
         jute = jute if jute is not None and jute.name in visible and jute.name in shown else None
         for o in bpy.data.objects:
-            o.hide_render = o.name != item and o is not jute
+            o.hide_render = o.name != item and o is not jute and o not in merged
         me = ob.data.copy()          # a copy: the side cut must not touch a mesh other objects share
         ob.data = me
         if side:
@@ -84,6 +89,8 @@ def render(pack, only):
         G = np.array([(ob.matrix_world @ v.co)[:] for v in me.vertices])
         if jute is not None:            # frame the strands too (they hang past hems and cuffs)
             G = np.vstack([G, [(jute.matrix_world @ v.co)[:] for v in jute.data.vertices]])
+        for o in merged:
+            G = np.vstack([G, [(o.matrix_world @ v.co)[:] for v in o.data.vertices]])
         c = (G.min(0) + G.max(0)) / 2
         y, p = math.radians(yaw), math.radians(pitch)
         d = Vector((-math.sin(y) * math.cos(p), -math.cos(y) * math.cos(p), math.sin(p)))
@@ -105,7 +112,7 @@ def finish(pack):
     src = os.path.join(pack, "build", "icons")
     dst = os.path.join(pack, "UIAtlases", "ItemIconAtlas")
     os.makedirs(dst, exist_ok=True)
-    names = [it["game_item"] for it in pack_items(pack).values()]
+    names = [it["game_item"] for it in pack_items(pack).values() if not it.get("merge_into")]
     fs = [n for n in names if os.path.exists(os.path.join(src, n + ".png"))]
     sheet = Image.new("RGBA", (160 * max(1, len(fs)), 160), (60, 60, 60, 255))
     for i, n in enumerate(fs):

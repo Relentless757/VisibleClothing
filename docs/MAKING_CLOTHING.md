@@ -134,16 +134,18 @@ sleeve ends that are inside a glove are pushed out over it (`over_gloves`).
 | `id` | unique name, letters / digits; the prefabs are `gearMale<id>` / `gearFemale<id>` |
 | `kind` | `head`, `outfit` / `shirt` (chest), `pants`, `hands`, `feet` |
 | `model` | model file, default `models/<id>.fbx`; several meshes are joined |
-| `textures` | texture folder, default `models/<id>.fbm` (else the fitting file's image, matte) |
+| `textures` | texture folder, default `models/<id>.fbm` (else the fitting file's image, matte). Maps found by name: `*_basecolor`, `*_normal`, `*_roughness`, `*_metallic`, `*_opacity`, and `*_occlusion` (ambient occlusion, into the RMOE map's B; without it, none) |
+| `texture_size` | the largest size its textures are imported at (e.g. `2048` for small pouches merged into an outfit, which would otherwise get the outfit's 4096) |
+| `texture_from` | the `id` of another item of the pack whose texture this one is drawn with (a reshaped copy of it with the same UVs, e.g. the Army Combat light carrier's shirt, tucked under its straps). The texture is stored once; this item gets no `textures` of its own |
 | `game_item` | the item this model is for: an existing clothing item, or the name of a new one |
 | `new_item` | create `game_item`: `{"extends": "clothingHeadT1", "name": "...", "description": "...", "icon": "...", "icon_tint": "ff0000", "properties": {"EconomicValue": "300"}}` |
 | `hair_mask` | `Full` (all hair), `Hat` (the game's hat hair), `None` (no hair, e.g. balaclava) |
 | `facial_hair_mask` | `Full` or `None` |
 | `excludes` | body parts to hide while worn, e.g. `hands` for full gloves (vanilla gloves do this) |
-| `merge_into` | for `pants`: the outfit `id` they belong to (one chest-slot model); without it pants are their own chest item |
+| `merge_into` | the outfit `id` this item's mesh is drawn with (one chest-slot model), or a list of ids: pants under a shirt, or one shirt + pants shared by several outfits that differ only in what is worn over them (the Army Combat carriers). The item gets no game item or icon of its own; its texture is stored once in the bundle and its mesh is added to each outfit's prefab, also for `hide_skin`. Without it pants are their own chest item |
 | `over` | items this one is fitted over (e.g. a shirt over its pants): `["MyPants"]`, base items work too (`ClothingPantsT2`) |
 | `under` | items this one is pulled under (e.g. a tucked shirt under its pants, a balaclava under shirts) |
-| `over_gloves` | shirts: `false` = don't push the sleeve ends out over the gloves (default `true`: Visible Clothing's three gloves and the pack's own) |
+| `over_gloves` | shirts and outfits: `false` = don't push the sleeve ends out over the gloves (a vest or plate carrier with no sleeves). Default `true`: Visible Clothing's three glove liners, the pack's own gloves and those of the packs in `"worn_with"` (pack.json top level: `["../OtherPack"]`, other pack folders whose built gloves are worn with this pack's outfits; their `build/out` is read, not rebuilt, so rebuild this pack after refitting those gloves) |
 | `strings` | `true`: small loose pieces at the front of the waist get cloth physics (drawstrings) |
 | `cloth` | fitting-file pieces (`from_fitting_blend.py`): part of the mesh swings as Unity Cloth, e.g. a helmet's nape drape: `{"group": "<vertex group: the faces to simulate>", "freedom": "<vertex group: 0 = fixed .. 1 = loose>", "max_distance": 0.06}` (m a freedom-1 vertex may move), optional `"outer": "<vertex group: the outer side only>"`. A modeled flap with thickness (outer side, inner side, rim) keeps only its outer side, drawn two-sided by the game's cloth shader; the rest of the mesh stays skinned. Without `outer` the build works the sides out from the shape (each face and the face behind it go to opposite sides, smooth neighbors to the same side) and stops if more than 1% of the triangles come out doubled or a hole opens: then paint `outer`. Needs Visible Clothing 1.5.0+ (keeps the piece drawn when the game turns cloth off, e.g. in a vehicle). Each particle gets `maxDistance = freedom x max_distance` and a backstop along its normal, so the flap swings out but can't sag in. Unity Cloth ignores blend shapes: the per-head hat shapes don't move the flap, so keep its fixed edge away from the head (RIOT: at most 3.8 mm off). See `packs/RIOTArmor/README.md` |
 | `neck_tight`, `neck_gap` | hats: the neck below `Neck + neck_tight` m hugs the skin at `neck_gap` m (so collars cover it) |
@@ -160,6 +162,7 @@ sleeve ends that are inside a glove are pushed out over it (`over_gloves`).
 | `helmet` | head: a rigid helmet instead of a cap fitted by box: `{"shell_z": raw z of the shell rim, "wide": shell width / skull width (1.55), "clear": gap over the crown (m), "dy": front/back shift, "crown": 0.07}`. Loose pieces wholly below `shell_z` (a chin strap hanging free) are dropped. Use with `"kind_over": {"loose": 9.0}` so the fit never pulls the shell in |
 | `over_boots` | pants: `false` = don't push the hems out over vanilla boots (tucked); pair with `"under": ["<your boots>"]` to pull the hems inside your own boots |
 | `kind_over` | overrides of the fit's per-kind settings, e.g. `{"loose": 9.0}` (never pull in) |
+| `vest` | outfit / shirt: `true` = a vest or plate carrier (worn over a shirt item merged into it): every vertex takes the torso skin's weights without any arm bone (upper arm, forearm, hand and their helpers, the deltoid ones too) or the neck, so side panels and armholes stay on the body when an arm lifts. Without it, the parts near the arms follow them like sleeves |
 | `legs` | outfit / shirt: the model has trouser legs (a one-piece uniform, a jumpsuit). Below the hips each side is skinned like pants, to its own leg's bones only, blending into the torso skinning over 10 cm above the hips (`LEGS_BLEND`); higher up the torso keeps the skin's own-side hip weights. Without it an outfit takes no leg bones and the trousers stay rigid while the legs walk |
 
 **Armor sets.** With an `armor_set` block the items become vanilla-style **armor** (armor slots, stats, mod slots,
@@ -167,7 +170,8 @@ quality, a full-set bonus, crafting, loot and traders) instead of clothing; mode
 base stats and recipes are copied from the vanilla piece of the same slot in *your* game (`GAME_DIR`): light =
 Lumberjack, medium = Commando, heavy = Raider. Piece bonuses and set bonuses are listed in `tools/armor_set.py`.
 Among them are vanilla Assassin armor's four, word for word: `sneak_damage` (helmet), `sneak` (outfit),
-`agility_speed` (gloves) and `silent_crouch_run` (boots). The set bonus `still_camo` needs Visible Clothing 1.6.1+
+`agility_speed` (gloves) and `silent_crouch_run` (boots). The set bonus `steady_aim` lowers firearm spread while
+aiming down the sights (SpreadMultiplierAiming, like the vanilla scope and laser mods). The set bonus `still_camo` needs Visible Clothing 1.6.1+
 (`deploy.py` checks): the set buff carries the tag `vcStillCamo`, and the DLL then hides a wearer who crouches and
 holds still for 2 seconds while nothing targets them (no living entity but players and drones has them as its attack
 or revenge target).
@@ -183,9 +187,23 @@ cosmetic the game no longer knows (pack removed or piece renamed) fails to load 
 
 ```jsonc
 "armor_set": {"group": "groupMilitary", "class": "medium", "set_name": "Military", "set_text": "...",
-              "set_bonus": "recoil", "loot_prob": 0.3, "trader_prob": 0.3,
+              "set_bonus": "recoil", "tier": 3,
               "pieces": {"MilitaryHelmet": {"bonus": "stun"}, "MilitaryOutfit": {"bonus": "carry"}, ...}}
 ```
+A piece can override the set's class (`"pieces": {"ArmyCombatOutfitHeavy": {"bonus": "carry", "class": "heavy"}}`:
+one set in several weights) and count toward other sets too (`"groups": ["groupArmyCombat"]`: the item's
+ArmorGroup becomes `groupGhillie,groupArmyCombat`, and the game counts the worn piece once in each group; the
+cosmetics window files it under the first, so the window's Apply Set from the other set leaves it out). The full set is one piece per slot, so a set with two helmets or three
+outfits needs any one of them. A set that borrows another pack's pieces lists them by slot,
+`"shared_pieces": {"hands": "armorGhillieGloves", "feet": "armorGhillieBoots"}`, and `tools/combine_packs.py`
+stops unless those pieces are built in another pack of the combined mod, in that slot, with this set's group.
+`tier` (1-3) uses vanilla's tier gates: loot `ProbT<tier>` (T3: none below loot stage 146, as likely as a vanilla
+armor piece from 184) and the trader stage template `baseTier<tier>` (T3: trader stage 100+). Packs without a tier
+keep the old flat `loot_prob` / `trader_prob` (default 0.3). Optional: `"craftable": false` (no recipes or crafting
+skill entry), `"traders": false` (not sold), and `"loot": "military"` (only in vanilla's military footlockers,
+shelves and goods piles, army trucks, soldier zombie backpacks and air drops, at the tier template times `veryLow`:
+5% each time one of those loot groups is rolled, which is once per vanilla container; the default `"armor"` puts the
+pieces in `groupAllArmor` with vanilla armor).
 Each piece keeps `game_item` (the new armor item's name) and `new_item` (`name`, `description`). Icons go in
 `<pack>/UIAtlases/ItemIconAtlas/<game_item>.png` (copied into the mod).
 

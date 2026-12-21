@@ -2,7 +2,7 @@
 Catches what rest-pose previews can't: gaps opening at the shoulder, gloves ballooning in a fist, masks vs a turned head.
 
 blender -b --factory-startup -P tools/pose_test.py -- <sex> <out_prefix> <pose> <cx,cy,cz> <size> <Item[+Item]> [dir ...]
-poses: rest | arms_forward | arms_up | fist | head_turn | aim (arms forward + fists + head turn) | stride | crouch | wrist_back | wrist_down
+poses: rest | arms_forward | arms_up | arms_down | fist | head_turn | aim (arms forward + fists + head turn) | stride | crouch | wrist_back | wrist_down
 Positions/dirs are Blender coords (character faces +Y, left = -X).
 Env: VC_NOBODY=1 garment only, VC_GREEN=1 (with VC_NOBODY) green background, VC_CULL=1 back faces culled as in game (green inside the unculled silhouette = a hole).
 """
@@ -48,6 +48,9 @@ def pose_rotations(pose):
     if pose == "arms_up":
         for s, sg in (("Left", -1), ("Right", 1)):
             R[s + "Arm"] = rot((0, 0, 1), sg * 95)
+    if pose == "arms_down":   # from the rest A-pose down to hanging at the sides (unarmed idle, running)
+        for s, sg in (("Left", -1), ("Right", 1)):
+            R[s + "Arm"] = rot((0, 0, 1), sg * -35)
     if pose in ("fist", "aim"):
         for s in ("Left", "Right"):
             across = J(s + "HandIndex1") - J(s + "HandPinky1")

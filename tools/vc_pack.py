@@ -18,8 +18,13 @@ pack.json:
       "hair_mask": "Hat", "facial_hair_mask": "Full", "excludes": "",
       ...                                 // any fitting option (see docs/MAKING_CLOTHING.md)
     }
-  ]
+  ],
+  "worn_with": ["../OtherPack"]          // optional: other packs (folders, relative to this one) whose built gloves
+                                         //   this pack's sleeves must lie over (their build/out is read, not built)
 }
+An item with "merge_into" (an outfit id, or a list of them) has no game item of its own: its mesh is added to each of
+those outfits' prefabs with its own texture (pants under a shirt; one shirt + pants shared by outfits that differ
+only in what is worn over them, stored once in the bundle).
 """
 import json
 import os
@@ -94,14 +99,20 @@ def kind_of(item):
     return base_kind(item)
 
 
-def merge_target(item):
-    """Pants are merged into an outfit's prefab (one chest-slot model): the outfit id, or None."""
+def merge_targets(item):
+    """The outfits whose prefabs this item's mesh is merged into (one chest-slot model each): pack.json
+    "merge_into" (an id or a list of ids); base mod: ClothingPantsX -> ClothingOutfitX. [] = an item of its own."""
     its = items()
     if its is not None:
-        return its.get(item, {}).get("merge_into")
+        m = its.get(item, {}).get("merge_into") or []
+        m = [m] if isinstance(m, str) else list(m)
+        for t in m:
+            assert t in its and t != item and not its[t].get("merge_into"), \
+                f"{item}: merge_into {t!r} must be another item of this pack that is not merged itself"
+        return m
     if item.startswith("ClothingPants"):
-        return item.replace("Pants", "Outfit")
-    return None
+        return [item.replace("Pants", "Outfit")]
+    return []
 
 
 def model_path(item):
@@ -113,6 +124,17 @@ def model_path(item):
     fbx = os.path.join(MODELS, item + ".fbx")
     glb = os.path.join(MODELS, item + ".glb")
     return glb if not os.path.exists(fbx) and os.path.exists(glb) else fbx
+
+
+def texture_item(item):
+    """The item whose texture this one is drawn with: pack.json "texture_from" (a reshaped copy of another item, same
+    UVs: the texture is stored once), else the item itself."""
+    its = items()
+    t = (its or {}).get(item, {}).get("texture_from") if its else None
+    if not t:
+        return item
+    assert t in its and not its[t].get("texture_from"), f'{item}: "texture_from" {t!r} must be another item of this pack with a texture of its own'
+    return t
 
 
 def texture_dir(item):
@@ -133,6 +155,18 @@ def texture_dir(item):
     return None
 
 
+def worn_with():
+    """{pack folder: its pack.json} for pack.json "worn_with" (other packs whose fitted gloves ours lie over)."""
+    out = {}
+    for rel in (PACK or {}).get("worn_with", []):
+        d = os.path.normpath(os.path.join(PACK_DIR, rel))
+        p = os.path.join(d, "pack.json")
+        assert os.path.exists(p), f'pack.json "worn_with": no pack.json in {d}'
+        out[d] = json.load(open(p, encoding="utf-8"))
+    return out
+
+
 def out_dirs():
-    """Fitted garments to layer against, this pack's first: [pack out, base out] (base only without a pack)."""
-    return [OUT, BASE_OUT] if PACK else [BASE_OUT]
+    """Fitted garments to layer against, this pack's first: [pack out, "worn_with" packs' out, base out] (base only
+    without a pack)."""
+    return [OUT] + [os.path.join(d, "build", "out") for d in worn_with()] + [BASE_OUT] if PACK else [BASE_OUT]

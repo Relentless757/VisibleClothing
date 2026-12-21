@@ -2,7 +2,8 @@
 game's character shader (Game/Character) wants into _work/out/:
     <Item>.png       albedo (source size, at most 4096)
     <Item>_n.png     normal map (same size, OpenGL / +Y like Unity)
-    <Item>_rmoe.png  R = roughness, G = metallic, B = occlusion (1), A = emission (0)  (half that; low-frequency data)
+    <Item>_rmoe.png  R = roughness, G = metallic, B = occlusion (an <Item>_occlusion map if the folder has one,
+                     else 1), A = emission (0)  (half that; low-frequency data)
 The size each map is built at in the bundle is set per item by tools/pack_unity.py (TEX_SIZE): like vanilla gear,
 outfits 4096 and head / hands / feet 2048, roughness-metallic at half.
                      -- the same packing as vanilla gear's _RMOE maps
@@ -44,6 +45,7 @@ PATS = {
     "rough": [r"_roughness"],
     "metal": [r"_metallic"],
     "opacity": [r"_opacity"],
+    "occlusion": [r"_occlusion"],
 }
 
 
@@ -126,6 +128,8 @@ def glass_texture(alb, sel, opacity=None):
 
 
 def prep(item):
+    if vc_pack.texture_item(item) != item:
+        print(f"{item}: drawn with {vc_pack.texture_item(item)}'s texture (texture_from)"); return
     folder = vc_pack.texture_dir(item)
     m = find(folder) if folder else {}
     o = dict(OVERRIDE.get(item, {}), **{k_: v for k_, v in ((vc_pack.items() or {}).get(item) or {}).items()
@@ -199,7 +203,7 @@ def prep(item):
     rmoe = np.zeros((S, S, 4), np.uint8)
     rmoe[..., 0] = (rough * 255).astype(np.uint8)
     rmoe[..., 1] = (metal * 255).astype(np.uint8)
-    rmoe[..., 2] = 255
+    rmoe[..., 2] = np.asarray(load(m["occlusion"], "L", S)) if "occlusion" in m else 255
     Image.fromarray(rmoe, "RGBA").save(os.path.join(OUT, f"{item}_rmoe.png"))
     old_ms = os.path.join(OUT, f"{item}_ms.png")
     if os.path.exists(old_ms):

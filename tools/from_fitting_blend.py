@@ -543,8 +543,8 @@ def process(item, male, female, raw):
     if kind == "hands":
         male = mirror_one_glove(male)
         female = mirror_one_glove(female) if female else None
-    tex = f"{item}.png"
-    if male["img"] and os.path.exists(male["img"]):
+    tex = f"{vb.vc_pack.texture_item(item)}.png"
+    if male["img"] and os.path.exists(male["img"]) and tex == f"{item}.png":
         shutil.copy2(male["img"], os.path.join(OUT, tex))
     jtex = os.path.join(OUT, f"{item}_jute.png")
     if male.get("jute"):

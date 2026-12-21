@@ -43,11 +43,11 @@ def pack(path):
     kind = vc_pack.kind_of(item)
     if kind is None:
         print(f"{item}: unknown item, skipped"); return
-    if vc_pack.merge_target(item):
+    if vc_pack.merge_targets(item):
         return  # pants merged into their outfit's prefab (the chest slot draws one model)
-    for f in glob.glob(os.path.join(OUT, f"*_{sex}.json")):   # pants that belong to this outfit
+    for f in sorted(glob.glob(os.path.join(OUT, f"*_{sex}.json"))):   # pants (or a shared shirt) that belong to it
         other = os.path.basename(f)[:-len(f"_{sex}.json")]
-        if vc_pack.merge_target(other) == item:
+        if item in vc_pack.merge_targets(other):
             d["parts"] = d["parts"] + json.load(open(f))["parts"]
     jute = [p for p in d["parts"] if p["part"] == JUTE_PART]
     d["parts"] = [q for p in d["parts"] if p["part"] != JUTE_PART for q in split_glass(p)]
@@ -63,6 +63,9 @@ def pack(path):
         if p.get("glass"):
             continue
         TEX_SIZE[stem] = 2048 if small else max(TEX_SIZE.get(stem, 0), 4096)
+        cap = ((vc_pack.items() or {}).get(stem) or {}).get("texture_size")   # pack.json: a small part's own cap
+        if cap:
+            TEX_SIZE[stem] = min(TEX_SIZE[stem], int(cap))
         TEX_SIZE[stem + "_n"] = TEX_SIZE[stem]
         TEX_SIZE[stem + "_rmoe"] = TEX_SIZE[stem] // 2
         TEX_SIZE[stem + "_glass"] = TEX_SIZE[stem]

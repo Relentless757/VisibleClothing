@@ -10,10 +10,25 @@ pack.json:
     "set_name": "Military",            // buff name "<set_name> Full Set Bonus"
     "set_text": "Issued to soldiers sent to hold the line.",
     "set_bonus": "recoil",             // a key of SET_BONUS
-    "loot_prob": 0.3, "trader_prob": 0.3,
-    "pieces": {"MilitaryHelmet": {"bonus": "stun"}, ...}   // pack item id -> piece bonus (a key of BONUS)
+    "tier": 3,                         // vanilla's tier gates (1-3): loot_prob_template ProbT<tier> (T3: none below
+                                       //   loot stage 146, a vanilla armor piece's odds from 184) and the items'
+                                       //   TraderStageTemplate baseTier<tier> (T3: trader stage 100+). Without a
+                                       //   tier: the flat "loot_prob" / "trader_prob" (default 0.3) of older packs
+    "craftable": false,                // optional, default true: false = no recipes, no Armor crafting-skill entry
+    "loot": "military",                // optional: "armor" (default: picked with vanilla armor, groupAllArmor) or
+                                       //   "military" (MILITARY_LOOT below; needs a tier)
+    "traders": false,                  // optional, default true: false = traders don't sell it
+    "pieces": {"MilitaryHelmet": {"bonus": "stun"}, ...},  // pack item id -> piece bonus (a key of BONUS), plus
+                                       //   optional "class" (this piece's own light | medium | heavy, e.g. three
+                                       //   outfits of one set in three weights) and "groups" (more ArmorGroups the
+                                       //   piece also counts for: gloves worn with two sets)
+    "shared_pieces": {"hands": "armorGhillieGloves"}   // optional: slot -> a piece of ANOTHER pack that names this
+                                       //   set's group in its "groups"; it counts toward this set's full set
+                                       //   (tools/combine_packs.py checks the other pack really does)
   }
   Each piece's item: "game_item" (the new armor item's name) and "new_item": {"name", "description"}.
+  The full set is one piece per slot: a set with two helmets or three outfits needs any one of them (ArmorGroupCount
+  counts what is worn, and a slot holds one piece).
 
 The class template (base stats, penalties, tags, recipe) is read from YOUR game's Data/Config (GAME_DIR), so it
 follows game updates and no game data lives in this repository.
@@ -29,6 +44,10 @@ TEMPLATE = {"light": "armorLumberjack", "medium": "armorCommando", "heavy": "arm
 MASTER = {"light": "armorLightMaster", "medium": "armorMediumMaster", "heavy": "armorHeavyMaster"}
 SLOT = {"head": ("Helmet", "Head"), "outfit": ("Outfit", "Chest"), "shirt": ("Outfit", "Chest"),
         "hands": ("Gloves", "Hands"), "feet": ("Boots", "Feet")}
+# "loot": "military": vanilla's military loot groups, all count="all". groupMilitaryFootlocker fills the militaryFootlocker
+# (military wooden chests, army-green footlockers), militaryShelves and militaryGoods containers; groupArmyTruck the army
+# truck wrecks; groupZpackSoldier the soldier zombie's backpack; groupAirDrop the supply crates
+MILITARY_LOOT = ("groupMilitaryFootlocker", "groupArmyTruck", "groupZpackSoldier", "groupAirDrop")
 SOUNDS = {"Helmet": ("headwear_cloth_grab", "headwear_cloth_place"), "Outfit": ("outfit_cloth_grab", "outfit_cloth_place"),
           "Gloves": ("gloves_leather_grab", "gloves_leather_place"), "Boots": ("footwear_leather_grab", "footwear_leather_place")}
 
@@ -111,6 +130,10 @@ SET_BONUS = {
     # vcStillCamo: crouched and still for 2 seconds while nothing targets you, nothing sees or hears you (vanilla AI
     # ignores you, your stealth light level is 0) until you move, turn or look around, stand up, make a noise or hurt
     # something; the buff buffVCStillHidden shows it
+    # less spread while aiming down the sights, like the vanilla scope / laser mods' SpreadMultiplierAiming
+    # (item_modifiers.xml: perc_add -.05 to -.25), for every firearm
+    "steady_aim": dict(values=[.05, .1, .15, .2, .25, .3], text="Aimed firearm shots spread {cvar(%s:0)}%% less.", effects=(
+        '<passive_effect name="SpreadMultiplierAiming" operation="perc_add" value="-{v}"><requirement name="HoldingItemHasTags" tags="gun"/></passive_effect>',)),
     "still_camo": dict(values=None, tags="vcStillCamo", effects=(),
                        text="Once nothing is after you, crouch and hold still for 2 seconds: no one can see or hear you "
                             "until you move, look around, stand up, make a noise, hurt something, or something spots "
@@ -168,9 +191,42 @@ def _tags(item_xml, group_tag):
     return ",".join(t + ([group_tag] if group_tag else []))
 
 
+CLASSES = ("light", "medium", "heavy")
+
+
+def piece_class(cfg, it):
+    """The piece's armor class: its own "class" in "pieces", else the set's."""
+    c = cfg["pieces"][it["id"]].get("class", cfg["class"])
+    if c not in CLASSES:
+        raise SystemExit(f'armor_set: {it["id"]} "class": {c!r} is not one of {CLASSES}')
+    return c
+
+
+def piece_groups(cfg, it):
+    """ArmorGroup value: the set's group, then the piece's extra "groups" (the game splits it on commas and counts
+    the piece once for each; the cosmetics window and the cosmetic slot go by the first)."""
+    extra = cfg["pieces"][it["id"]].get("groups") or []
+    if not isinstance(extra, list) or not all(isinstance(g, str) and re.fullmatch(r"\w+", g) for g in extra):
+        raise SystemExit(f'armor_set: {it["id"]} "groups": {extra!r} is not a list of group names')
+    return ",".join(dict.fromkeys([cfg["group"]] + extra))   # no group twice: the game would count the piece twice
+
+
+def set_size(cfg, pieces):
+    """Pieces in a full set: one per slot among the set's own pieces and its "shared_pieces" (other packs')."""
+    shared = cfg.get("shared_pieces") or {}
+    bad = [k for k in shared if k not in ("head", "outfit", "hands", "feet")]
+    if bad:
+        raise SystemExit(f'armor_set "shared_pieces": slots {bad} are not head, outfit, hands or feet')
+    own = {SLOT[it["kind"]][1] for it in pieces}
+    theirs = {SLOT[k][1] for k in shared}
+    if own & theirs:
+        raise SystemExit(f'armor_set "shared_pieces": slot(s) {sorted(own & theirs)} already have a piece of this set')
+    return len(own | theirs)
+
+
 def item_body(cfg, it, indent="\t\t\t"):
     """Extra XML inside the armor item: armor properties + class effect group + piece bonus."""
-    cls = cfg["class"]
+    cls = piece_class(cfg, it)
     word, equip = SLOT[it["kind"]]
     _, vx = _template_piece(cls, word)
     bonus = BONUS[cfg["pieces"][it["id"]]["bonus"]]
@@ -182,7 +238,7 @@ def item_body(cfg, it, indent="\t\t\t"):
     base = _first_group(vx)
     base = base.replace("</effect_group>", "\t" + bonus[1] + "\n\t</effect_group>")
     rows = [f'<property name="DisplayType" value="{gi}"/>',
-            f'<property name="ArmorGroup" value="{cfg["group"]}"/>',
+            f'<property name="ArmorGroup" value="{piece_groups(cfg, it)}"/>',
             f'<property name="Tags" value="{_tags(vx, None)}"/>',
             f'<property name="EquipSlot" value="{equip}"/>',
             # in the cosmetics window like vanilla armor: Visible Clothing 1.3.0+ gives VisibleClothingCosmetic items a
@@ -190,23 +246,42 @@ def item_body(cfg, it, indent="\t\t\t"):
             '<property name="IsCosmetic" value="true"/>',
             '<property name="VisibleClothingCosmetic" value="true"/>'] + \
         [f'<property name="{k}" value="{v}"/>' for k, v in snd]
+    # the trader stage before a trader shows the piece (vanilla armor: armorTier1); no use on a piece no trader stocks
+    if _tier(cfg) and _flag(cfg, "traders"):
+        rows.insert(2, f'<property name="TraderStageTemplate" value="baseTier{_tier(cfg)}"/>')
     body = "\n".join(indent + r for r in rows) + "\n"
     body += "\n".join(indent + ln.strip() if ln.strip().startswith("<") else ln for ln in base.splitlines()) + "\n"
     body += f"{indent}<effect_group>\n{indent}\t{bonus[0]}\n{indent}</effect_group>\n"
     return body
 
 
-def master(cfg):
-    return MASTER[cfg["class"]]
+def master(cfg, it):
+    return MASTER[piece_class(cfg, it)]
+
+
+def _tier(cfg):
+    t = cfg.get("tier")
+    if t not in (None, 1, 2, 3):
+        raise SystemExit(f'armor_set "tier": {t!r} is not 1, 2 or 3 (vanilla has ProbT1-3 and baseTier1-3)')
+    return t
+
+
+def _flag(cfg, key):
+    """An on/off armor_set key that defaults to on ("craftable", "traders"): JSON true or false only."""
+    v = cfg.get(key, True)
+    if not isinstance(v, bool):
+        raise SystemExit(f'armor_set "{key}": {v!r} is not true or false')
+    return v
 
 
 def config_files(cfg, items):
     """{file name: XML} for the add-on's Config: buffs, recipes, progression, loot, traders, ui_display."""
     group, setn = cfg["group"], cfg["set_name"]
     buff = f"buff{group[0].upper()}{group[1:]}SetBonus".replace("buffGroup", "buff")
-    cv = f".{setn.lower()}FSBDisplay"
+    cv = cvar_name(setn)
     sb = SET_BONUS[cfg["set_bonus"]]
     pieces = [it for it in items if it["id"] in cfg["pieces"]]
+    n = set_size(cfg, pieces)
     out = {}
     # ---- buffs: the set trigger (vanilla shape, appended to buffStatusCheck02) + the bonus buff
     groups = []
@@ -224,11 +299,11 @@ def config_files(cfg, items):
 \t\t<!-- *** {setn.upper()}_FULL_SET_BONUS -->
 \t\t<effect_group>
 \t\t\t<triggered_effect trigger="onSelfBuffUpdate" action="RemoveBuff" buff="{buff}">
-\t\t\t\t<requirement name="ArmorGroupCount" group_name="{group}" operation="LTE" value="{len(pieces) - 1}"/>
+\t\t\t\t<requirement name="ArmorGroupCount" group_name="{group}" operation="LTE" value="{n - 1}"/>
 \t\t\t\t<requirement name="HasBuff" buff="{buff}"/>
 \t\t\t</triggered_effect>
 \t\t\t<triggered_effect trigger="onSelfBuffUpdate" action="AddBuff" buff="{buff}">
-\t\t\t\t<requirement name="ArmorGroupCount" group_name="{group}" operation="Equals" value="{len(pieces)}"/>
+\t\t\t\t<requirement name="ArmorGroupCount" group_name="{group}" operation="Equals" value="{n}"/>
 \t\t\t\t<requirement name="!HasBuff" buff="{buff}"/>
 \t\t\t</triggered_effect>
 \t\t</effect_group>
@@ -242,21 +317,24 @@ def config_files(cfg, items):
 \t</append>
 </configs>
 """
-    # ---- recipes: the vanilla template piece's recipe, renamed
+    # ---- recipes: the vanilla template piece's recipe, renamed ("craftable": false: none, and no skill entry)
+    craftable = _flag(cfg, "craftable")
     rx = _vanilla("recipes.xml")
     recs = []
-    for it in pieces:
+    for it in pieces if craftable else []:
         word, _ = SLOT[it["kind"]]
-        tname = TEMPLATE[cfg["class"]] + word
+        tname = TEMPLATE[piece_class(cfg, it)] + word
         m = re.search(r'<recipe name="%s".*?</recipe>' % tname, rx, re.S)
         assert m, f"vanilla recipe {tname} not found"
         recs.append("\t" + m.group(0).replace(f'name="{tname}"', f'name="{it["game_item"]}"').replace("\n", "\n\t"))
-    out["recipes.xml"] = "<configs>\n\t<append xpath=\"/recipes\">\n" + "\n".join("\t" + r.replace("\n", "\n\t") for r in recs) + \
-                         "\n\t</append>\n</configs>\n"
+    if craftable:
+        out["recipes.xml"] = "<configs>\n\t<append xpath=\"/recipes\">\n" + "\n".join("\t" + r.replace("\n", "\n\t") for r in recs) + \
+                             "\n\t</append>\n</configs>\n"
     # ---- progression: unlocked with the vanilla armor of the same class (craftingArmor, Armor 11+), quality tiers
     names = ",".join(it["game_item"] for it in pieces)
     icon = pieces[0]["game_item"]
-    out["progression.xml"] = f"""<configs>
+    if craftable:
+        out["progression.xml"] = f"""<configs>
 \t<insertBefore xpath="/progression/crafting_skills/crafting_skill[@name='craftingArmor']/effect_group">
 \t\t<display_entry icon="{icon}" name_key="{group}Craft" has_quality="true" unlock_level="11,20,40,60,80,100">
 \t\t\t<unlock_entry item="{",".join(it["game_item"] for it in pieces if SLOT[it["kind"]][0] == "Outfit") or icon}" unlock_tier="1" recipes="{names}"/>
@@ -268,30 +346,72 @@ def config_files(cfg, items):
 \t</append>
 </configs>
 """
-    # ---- loot + traders: items next to vanilla armor (each keeps groupAllArmor's quality template)
-    lp, tp = cfg.get("loot_prob", 0.3), cfg.get("trader_prob", 0.3)
-    out["loot.xml"] = "<configs>\n\t<append xpath=\"/lootcontainers/lootgroup[@name='groupAllArmor']\">\n" + \
-        "".join(f'\t\t<item name="{it["game_item"]}" prob="{lp}"/>\n' for it in pieces) + "\t</append>\n</configs>\n"
-    tg = {"light": "groupArmorLight", "medium": "groupArmorMedium", "heavy": "groupArmorHeavy"}[cfg["class"]]
-    out["traders.xml"] = f"<configs>\n\t<append xpath=\"/traders/trader_item_groups/trader_item_group[@name='{tg}']\">\n" + \
-        "".join(f'\t\t<item name="{it["game_item"]}" quality="1,6" prob="{tp}"/>\n' for it in pieces) + "\t</append>\n</configs>\n"
+    # ---- loot. With a tier, vanilla's tier template (ProbT3 = 0 below loot stage 146, rising to 1 at 184)
+    tier = _tier(cfg)
+    lp = f'loot_prob_template="ProbT{tier}"' if tier else f'prob="{cfg.get("loot_prob", 0.3)}"'
+    loot = cfg.get("loot", "armor")
+    if loot == "armor":
+        # picked with vanilla armor in groupAllArmor (a weighted pick, so at the template's 1 a piece is as likely as
+        # a vanilla one; each keeps groupAllArmor's quality template)
+        out["loot.xml"] = "<configs>\n\t<append xpath=\"/lootcontainers/lootgroup[@name='groupAllArmor']\">\n" + \
+            "".join(f'\t\t<item name="{it["game_item"]}" {lp}/>\n' for it in pieces) + "\t</append>\n</configs>\n"
+    elif loot == "military":
+        # only in vanilla's military loot. Those groups are count="all": every entry rolls on its own (force_prob),
+        # so a bare tier template would drop a piece from nearly every container at loot stage 184+. Two rolls
+        # instead: the tier template, then veryLow (5%) - 5% each time the group is rolled (once per vanilla
+        # container; other mods may roll these groups more, e.g. from corpses). One piece per drop, quality like
+        # vanilla armor. The rolls are group entries without tags, so armor perks' LootProb doesn't raise them.
+        # loot.xml is read in one pass (a group must be defined before it's named), so the new groups go first
+        if not tier:
+            raise SystemExit('armor_set "loot": "military" needs a "tier"')
+        lg = f"{group}ArmorLoot"
+        out["loot.xml"] = (
+            "<configs>\n\t<!-- generated by Visible Clothing's tools/armor_set.py -->\n"
+            "\t<insertBefore xpath=\"/lootcontainers/lootgroup[1]\">\n"
+            f'\t\t<lootgroup name="{lg}" loot_quality_template="armorQualityTemplate" abundance_type="Armor">\n' +
+            "".join(f'\t\t\t<item name="{it["game_item"]}"/>\n' for it in pieces) +
+            "\t\t</lootgroup>\n"
+            f'\t\t<lootgroup name="{lg}Roll" count="all">\n'
+            f'\t\t\t<item group="{lg}" loot_prob_template="veryLow" force_prob="true"/>\n'
+            "\t\t</lootgroup>\n\t</insertBefore>\n" +
+            "".join(f"\t<append xpath=\"/lootcontainers/lootgroup[@name='{g}']\">\n"
+                    f'\t\t<item group="{lg}Roll" loot_prob_template="ProbT{tier}" force_prob="true"/>\n\t</append>\n'
+                    for g in MILITARY_LOOT) + "</configs>\n")
+    else:
+        raise SystemExit(f'armor_set "loot": {loot!r} is not "armor" or "military"')
+    # ---- traders: with the vanilla armor of the class. With a tier, no prob (like vanilla armor): the items'
+    # TraderStageTemplate (item_body) hides them in the trader window below the trader stage. Like vanilla's T3 guns
+    # they are still stocked there (and take stock picks); the template only decides what is shown
+    if _flag(cfg, "traders"):
+        tp = "" if tier else f' prob="{cfg.get("trader_prob", 0.3)}"'
+        TG = {"light": "groupArmorLight", "medium": "groupArmorMedium", "heavy": "groupArmorHeavy"}
+        out["traders.xml"] = "<configs>\n" + "".join(
+            f"\t<append xpath=\"/traders/trader_item_groups/trader_item_group[@name='{TG[c]}']\">\n" +
+            "".join(f'\t\t<item name="{it["game_item"]}" quality="1,6"{tp}/>\n' for it in pieces if piece_class(cfg, it) == c) +
+            "\t</append>\n" for c in CLASSES if any(piece_class(cfg, it) == c for it in pieces)) + "</configs>\n"
     # ---- item cards: the class display + the piece bonus line
-    base_disp = {"light": "armorLight", "medium": "armorMediumNew", "heavy": "armorHeavy"}[cfg["class"]]
+    base_disp = {"light": "armorLight", "medium": "armorMediumNew", "heavy": "armorHeavy"}
     out["ui_display.xml"] = "<configs>\n\t<append xpath=\"/ui_display_info/item_display\">\n" + "".join(
-        f'\t\t<item_display_info display_type="{it["game_item"]}" display_group="groupAttire" extends="{base_disp}">\n'
+        f'\t\t<item_display_info display_type="{it["game_item"]}" display_group="groupAttire" extends="{base_disp[piece_class(cfg, it)]}">\n'
         f'\t\t\t{BONUS[cfg["pieces"][it["id"]]["bonus"]][2]}\n\t\t</item_display_info>\n' for it in pieces) + "\t</append>\n</configs>\n"
     return out
+
+
+def cvar_name(set_name):
+    """The set bonus's display cvar: letters and digits of the set name only ("Army Combat" -> .armycombatFSBDisplay;
+    a space would break the {cvar(...)} reference in the buff text)."""
+    return "." + re.sub(r"\W", "", set_name.lower()) + "FSBDisplay"
 
 
 def localization_rows(cfg):
     group, setn = cfg["group"], cfg["set_name"]
     buff = f"buff{group[0].upper()}{group[1:]}SetBonus".replace("buffGroup", "buff")
     sb = SET_BONUS[cfg["set_bonus"]]
-    cv = f".{setn.lower()}FSBDisplay"
+    cv = cvar_name(setn)
     esc = lambda s: '"' + s.replace("\r\n", "\n").replace("\n", "\\n").replace('"', '""') + '"'
     line = sb["text"] % cv if "%s" in sb["text"] else sb["text"].replace("%%", "%")
     text = (cfg.get("set_text", "") + "\n\n" if cfg.get("set_text") else "") + line
     return [f"{buff}Name,buffs,Buff,,,{esc(setn + ' Full Set Bonus')}",
             f"{buff}Desc,buffs,Buff,,,{esc(text)}",
-            f"{buff}Tooltip,buffs,Buff,,,{esc(setn + ' Full Set Bonus Active')}",
-            f"{group}Craft,progression,Crafting,,,{esc(setn + ' Armor')}"]
+            f"{buff}Tooltip,buffs,Buff,,,{esc(setn + ' Full Set Bonus Active')}"] + \
+        ([f"{group}Craft,progression,Crafting,,,{esc(setn + ' Armor')}"] if _flag(cfg, "craftable") else [])
