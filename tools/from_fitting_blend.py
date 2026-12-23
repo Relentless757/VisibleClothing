@@ -14,6 +14,14 @@ For every object in "Clothing Male" (optionally only the named items):
     by the female-minus-male body difference
   - cloth (pack item "cloth": {"group", "freedom", "max_distance"}): the faces in the vertex group become a Unity
     Cloth child mesh, each vertex free to move freedom x max_distance (0 = pinned); see cloth_faces()
+  - pins: a vertex group named "bone:<Bone>" (e.g. "bone:Hips") moves that much of a vertex's skin weight onto the bone,
+    so a hard or belted part rides with it (0 = the automatic weights, 1 = the bone alone)
+  - stiff: all vertices of a vertex group named "stiff:<any name>" (a buckle, a gauge) share their mean skin weights, so a hard
+    piece doesn't bend with the cloth under it; before the pins
+  - swing (pack item "swing": {"parent": "Hips", "max_angle": 40}): a hard piece that hangs from the object's origin and
+    swings there; the whole piece is skinned to its own bone, moved in game by the DLL (GearSwingRig)
+  - seams (pack.json "seams": [[item, item, ...]]): items cut from one surface get the same skin weights and normals at
+    the points they share, so the cuts stay closed when the garment bends; see weld_seams()
   - jute: an object <Item>_Jute next to the garment (tools/jute_cards.py: strand cards over a ghillie garment) becomes
     the item's "jute" part, an alpha-cut child mesh. Each card vertex follows its anchor (the nearest garment vertex on
     the outer wall, facing away from the body): that vertex's skin weights, its clean-up moves and the female offset,
@@ -90,6 +98,8 @@ def cloth_faces(ob, me, cl):
     for k in ("group", "freedom", "outer"):
         if cl.get(k) and cl[k] not in gi:
             raise SystemExit(f"{ob.name}: cloth vertex group {cl[k]} not found ({sorted(gi)})")
+    if cl.get("sheet") and cl.get("outer"):
+        raise SystemExit(f"{ob.name}: cloth \"sheet\" (the piece is one layer already) and \"outer\" exclude each other")
     if not cl.get("freedom"):
         raise SystemExit(f"{ob.name}: cloth needs a \"freedom\" vertex group (0 = fixed .. 1 = loose)")
     if len(me.vertices) != len(ob.data.vertices):
@@ -110,6 +120,13 @@ def cloth_faces(ob, me, cl):
     A = np.array([lt.area for lt in me.loop_triangles])
     C = V[T].mean(1)
     full = ind[T].all(1)
+    if cl.get("sheet"):     # modeled as one layer (a coat's skirt, a cape): every face of the group is simulated
+        used = np.unique(T[full])
+        if not full.any() or not (fr[used] <= 0).any():
+            raise SystemExit(f"{ob.name}: cloth sheet with {int(full.sum())} triangles and no fixed vertex (freedom 0)")
+        print(f"  {ob.name}: cloth {cl['group']} (single sheet): {int(full.sum())} triangles simulated ({len(used)} verts, "
+              f"{int((fr[used] <= 0).sum())} pinned)")
+        return dict(face_flag=np.where(full, 1, 0).tolist(), cloth_free=fr.tolist())
     bvh = BVHTree.FromPolygons([tuple(v) for v in V], [tuple(t) for t in T])
     partner = np.full(len(T), -1)
     for i in np.where(full)[0]:
@@ -376,7 +393,31 @@ def grab(collection, only):
                         break
             if img:
                 break
-        got[name] = dict(V=V, tris=tris, uvs=uvs, img=img, visible=not ob.hide_get(), obj=ob.name)
+        got[name] = dict(V=V, tris=tris, uvs=uvs, img=img, visible=not ob.hide_get(), obj=ob.name,
+                         origin=np.array((FROM_BLEND @ ob.matrix_world).translation))
+        pins = {vg.index: vg.name[5:] for vg in ob.vertex_groups if vg.name.startswith("bone:")}
+        if pins:
+            if len(V) != len(ob.data.vertices):
+                raise SystemExit(f"{ob.name}: modifiers change the vertex count; apply them so the bone: groups line up")
+            pw = {b: np.zeros(len(V)) for b in pins.values()}
+            for v in ob.data.vertices:
+                for gr in v.groups:
+                    if gr.group in pins:
+                        pw[pins[gr.group]][v.index] = gr.weight
+            got[name]["pins"] = pw
+        groups = {vg.index: vg.name for vg in ob.vertex_groups if vg.name.startswith(("stiff:", "on:")) or vg.name in ("Swing", "Panel Left", "Panel Right")}
+        if groups:
+            if len(V) != len(ob.data.vertices):
+                raise SystemExit(f"{ob.name}: modifiers change the vertex count; apply them so the vertex groups line up")
+            gw = {n: np.zeros(len(V)) for n in groups.values()}
+            for v in ob.data.vertices:
+                for gr in v.groups:
+                    if gr.group in groups:
+                        gw[groups[gr.group]][v.index] = gr.weight
+            got[name]["stiff"] = [np.flatnonzero(x > .5) for n, x in sorted(gw.items()) if n.startswith("stiff:")]
+            got[name]["swing_share"] = gw.get("Swing")
+            got[name]["on"] = {n[3:]: x for n, x in gw.items() if n.startswith("on:") and x.max() > .5}
+            got[name]["panels"] = {n[6:]: x for n, x in gw.items() if n.startswith("Panel ") and x.max() > 0}
         cl = (fit.CFG.get(name) or {}).get("cloth")
         if cl:
             got[name].update(cloth_faces(ob, me, cl))
@@ -535,6 +576,231 @@ def regions(g, surf, nb, iters=6):
     return lab
 
 
+def pin_weights(w, pins, widx, B, item):
+    """Move each vertex's share in the "bone:<Bone>" vertex groups onto that bone (weights: [[bone, share], ...])."""
+    full = {}
+    for b, pw in pins.items():
+        if b not in B:
+            raise SystemExit(f"{item}: vertex group bone:{b}: no such bone")
+        for i, x in zip(widx, pw):
+            if x > 0:
+                full.setdefault(i, {})[b] = max(float(x), full.get(i, {}).get(b, 0.0))
+    for i, p in full.items():
+        t = min(sum(p.values()), 1.0)
+        acc = {b: x * (1.0 - t) for b, x in w[i]}
+        s = sum(p.values())
+        for b, x in p.items():
+            acc[b] = acc.get(b, 0.0) + x / s * t
+        top = sorted(acc.items(), key=lambda q: -q[1])[:4]
+        tot = sum(x for _, x in top) or 1.0
+        w[i] = [[b, x / tot] for b, x in top if x > 1e-4]
+    print(f"  {item}: {len(full)} vertices pinned to {', '.join(sorted(pins))}")
+    return w
+
+
+def stiffen(w, pieces, widx, item):
+    """Each piece's vertices take the mean of their weights (its four strongest bones)."""
+    for ix in pieces:
+        vs = sorted({widx[i] for i in ix})
+        acc = {}
+        for i in vs:
+            for b, x in w[i]:
+                acc[b] = acc.get(b, 0.0) + x / len(vs)
+        top = sorted(acc.items(), key=lambda q: (-q[1], q[0]))[:4]
+        tot = sum(x for _, x in top) or 1.0
+        for i in vs:
+            w[i] = [[b, x / tot] for b, x in top if x > 1e-4]
+    print(f"  {item}: {len(pieces)} stiff pieces")
+    return w
+
+
+def swing_bone(item, c, d, part):
+    """The bone a hanging piece swings on (pack item "swing"): at the object's origin, +Y toward the piece's middle, +Z out
+    of the body, "<name>_tip" as far away as the middle. The largest angle is in the name: VCS<degrees>_<item>."""
+    sw = c["swing"]
+    P = np.array(part["verts"], float)
+    piv = np.array([d["origin"][0], d["origin"][2], d["origin"][1]], float)     # Blender -> Unity axes, as export()
+    mid = P.mean(0)
+    if d.get("swing_share") is not None and sw.get("parent", "").startswith("Panel "):      # a belt's loose end: only what hangs below the belt
+        from scipy_free import nearest
+        s = np.asarray(d["swing_share"], float)[nearest(np.array(d["V"], float)[:, [0, 2, 1]], P)]
+        mid = (P * s[:, None]).sum(0) / s.sum()
+    up = mid - piv
+    ln = float(np.linalg.norm(up))
+    if ln < 0.01:
+        raise SystemExit(f"{item}: swing: the object's origin sits in the middle of the piece; put it where the piece hangs from")
+    up /= ln
+    out = np.array([piv[0], 0.0, piv[2]])
+    if sw.get("parent", "").startswith("Panel "):      # it lies on the coat: out = square to its own face, or its weight slides it sideways into the coat
+        A = P[np.array(part["tris"], int).reshape(-1, 3)]
+        n = np.cross(A[:, 1] - A[:, 0], A[:, 2] - A[:, 0])
+        face = np.linalg.eigh(np.einsum("ki,kj,k->ij", n, n, 1 / (np.linalg.norm(n, axis=1) + 1e-12)))[1][:, -1]
+        out = face * np.sign(face @ out)
+    out -= up * (out @ up)
+    if np.linalg.norm(out) < 1e-3:
+        raise SystemExit(f"{item}: swing: can't tell which way is out of the body at {piv.round(3)}")
+    out /= np.linalg.norm(out)
+    name = f"VCS{int(round(float(sw.get('max_angle', 40)))):02d}_{item}"
+    if d.get("swing_share") is None:
+        part["weights"] = [[[name, 1.0]] for _ in part["weights"]]
+    else:        # held at its ends (a hose): vertex group "Swing" = the share on the swinging bone, the rest as pinned
+        from scipy_free import nearest
+        share = d["swing_share"][nearest(np.array(d["V"], float)[:, [0, 2, 1]], P)]
+        out_w = []
+        for ws, s in zip(part["weights"], share):
+            top = sorted(ws, key=lambda q: -q[1])[:3]
+            tot = sum(x for _, x in top) or 1.0
+            out_w.append([[b, x / tot * (1 - float(s))] for b, x in top if s < .999] + ([[name, float(s)]] if s > 1e-3 else []))
+        part["weights"] = out_w
+    part["swing"] = dict(name=name, parent=sw.get("parent", "Hips"), pos=piv.tolist(), up=up.tolist(), fwd=out.tolist(), len=ln)
+    print(f"  {item}: swings on {part['swing']['parent']} at {piv.round(3).tolist()}, {ln * 1000:.0f} mm to its middle")
+
+
+def panel_bones(item, sex, c, d, part):
+    """The front of a coat below the belt, lifted by the thighs. Vertex groups "Panel Left" / "Panel Right" = each point's share. Each gets a bone in
+    front of the thigh, where its share begins at the belt, +Y down to the hem, +Z ahead, "<name>_tip" at the hem. In game the DLL turns it up as far as the raised
+    thigh needs (GearSwingRig.Lift). Two numbers for it are in the name, VCP<thigh, mm><L|R><wide, mm>_<item>: the thigh's thickness, i.e. the hinge's distance
+    from the thigh's middle line at rest less the pack item's "panel_gap" (m, how far the coat hangs in front of the trousers); and "panel_wide" (m, default
+    0.025): how much further out to the side the front sits when it lies on the leg (more for bulky leg pockets)."""
+    if not c.get("panel_gap"):
+        raise SystemExit(f'{item} has vertex groups "Panel ...": give it a "panel_gap" in pack.json (m, how far the coat hangs in front of the trousers, about 0.012)')
+    from scipy_free import nearest
+    at = {n["name"]: np.array(n["world"], float)[:3, 3] for n in json.load(open(os.path.join(vb.vc_pack.BASE_WORK, f"body_{sex}.json")))["nodes"]}
+    S = np.array(d["V"], float)[:, [0, 2, 1]]                    # Blender -> Unity axes, as export()
+    near = nearest(S, np.array(part["verts"], float))
+    W, part["panels"] = [dict(map(tuple, w)) for w in part["weights"]], []
+    for side, share in sorted(d["panels"].items()):
+        on = (np.abs(S[:, 0] - (at[side + "UpLeg"][0] + at[side + "Leg"][0]) / 2) < 0.03) & (S[:, 2] > 0) & (share > 0.02)      # right in front of the thigh
+        if not on.any():
+            raise SystemExit(f"{item}: no point of Panel {side} in front of the thigh")
+        hinge = S[on & (S[:, 1] > S[on][:, 1].max() - 0.008)].mean(0)
+        hem = S[on & (S[:, 1] < S[on][:, 1].min() + 0.01)].mean(0)
+        up = hem - hinge
+        ln = float(np.linalg.norm(up)); up /= ln
+        ahead = np.array([0, 0, 1.0]); ahead -= up * (up @ ahead); ahead /= np.linalg.norm(ahead)
+        leg = at[side + "Leg"] - at[side + "UpLeg"]; leg /= np.linalg.norm(leg)
+        n = np.array([0, 0, 1.0]); n -= leg * (leg @ n); n /= np.linalg.norm(n)
+        r = float((hinge - at[side + "UpLeg"]) @ n) - float(c["panel_gap"])
+        if not 0.05 < r < 0.25:
+            raise SystemExit(f"{item}: panel {side}: a thigh {r * 1000:.0f} mm thick? The panel's share must begin in front of the thigh, at the belt")
+        wide = float(c.get("panel_wide", .025))
+        if not 0 <= wide < .0995:
+            raise SystemExit(f'{item}: "panel_wide" {wide} m? 0 to 0.099')
+        name = f"VCP{round(r * 1000):03d}{side[0]}{round(wide * 1000):02d}_{item}"
+        for w, s in zip(W, share[near]):
+            if s > 1e-3:
+                for b in w:
+                    w[b] *= 1 - float(s) if not b.startswith("VCP") else 1
+                w[name] = float(s)
+        part["panels"].append(dict(name=name, parent="Hips", side=side, pos=hinge.tolist(), up=up.tolist(), fwd=ahead.tolist(), len=ln, radius=round(r * 1000) / 1000, wide=wide))
+        print(f"  {item} {sex}: panel {side} hinged at {hinge.round(3).tolist()}, {ln * 1000:.0f} mm long, thigh {r * 1000:.0f} mm")
+    out = []
+    for w in W:
+        top = sorted(w.items(), key=lambda q: (-q[1], q[0]))[:4]
+        tot = sum(x for _, x in top) or 1.0
+        out.append([[b, x / tot] for b, x in top if x / tot > 1e-4])
+    part["weights"] = out
+
+
+def mark_on(d, part):
+    """Vertex group "on:<Item>": points that lie on that item's cloth (pockets on the loose part of a coat). Remembered for lie_on()."""
+    from scipy_free import nearest
+    near = nearest(np.array(d["V"], float)[:, [0, 2, 1]], np.array(part["verts"], float))
+    part["on"] = {}
+    for it, share in d["on"].items():
+        pts = share[near] > .5
+        whole = [np.flatnonzero(np.isin(near, ix)) for ix in d.get("stiff") or []]
+        part["on"][it] = dict(points=np.flatnonzero(pts).tolist(), whole=[w.tolist() for w in whole if len(w) and pts[w].all()])
+
+
+def lie_on(done):
+    """Points of a group "on:<Item>" move as that item's cloth right under them: its skin weights there. Without this a pocket stays with the hips while the
+    coat it is sewn to follows the leg. A stiff piece (a clasp) takes one set for all its points. Runs after every item is written; again when only the item
+    underneath was made anew (build/lying.json remembers who lies on what)."""
+    from mathutils.bvhtree import BVHTree
+    memo = os.path.join(os.path.dirname(OUT), "lying.json")
+    who = json.load(open(memo)) if os.path.exists(memo) else {}
+    for item in done:
+        parts = json.load(open(os.path.join(OUT, f"{item}_male.json")))["parts"]
+        who[item] = sorted({t for p in parts for t in p.get("on") or {}})
+    who = {k: v for k, v in who.items() if v and k in fit.CFG}
+    json.dump(who, open(memo, "w"))
+    for item, under in who.items():
+        if item not in done and not set(under) & set(done):
+            continue
+        for sex in ("male", "female"):
+            path = os.path.join(OUT, f"{item}_{sex}.json")
+            rec = json.load(open(path))
+            for p in rec["parts"]:
+                for t, q in (p.get("on") or {}).items():
+                    b = json.load(open(os.path.join(OUT, f"{t}_{sex}.json")))["parts"][0]
+                    V, T = np.array(b["verts"], float), b["tris"]
+                    tree, far = BVHTree.FromPolygons(V.tolist(), T), 0.0
+                    W = {}
+                    for i in q["points"]:
+                        co, _, f, d = tree.find_nearest(p["verts"][i])
+                        far = max(far, d)
+                        A = np.stack([V[T[f][1]] - V[T[f][0]], V[T[f][2]] - V[T[f][0]]], 1)
+                        u = np.linalg.lstsq(A, np.array(co) - V[T[f][0]], rcond=None)[0]
+                        W[i] = {}
+                        for k, x in zip(T[f], (1 - u.sum(), *u)):
+                            for bone, y in b["weights"][k]:
+                                W[i][bone] = W[i].get(bone, 0) + max(x, 0) * y
+                    for g in q["whole"]:
+                        acc = {}
+                        for i in g:
+                            for bone, y in W[i].items():
+                                acc[bone] = acc.get(bone, 0) + y / len(g)
+                        W.update({i: acc for i in g})
+                    for i, w in W.items():
+                        top = sorted(w.items(), key=lambda z: (-z[1], z[0]))[:4]
+                        tot = sum(y for _, y in top)
+                        p["weights"][i] = [[bone, y / tot] for bone, y in top if y / tot > 1e-4]
+                    print(f"  {item} {sex}: {len(W)} points lie on {t}, at most {far * 1000:.0f} mm away")
+            json.dump(rec, open(path, "w"))
+
+
+def weld_seams(groups):
+    """Items cut from one surface: at the points they share, every piece gets the same skin weights and normal (the mean of
+    all pieces there), or the cut would open when the body bends."""
+    for grp in groups:
+        for sex in ("male", "female"):
+            paths = {it: os.path.join(OUT, f"{it}_{sex}.json") for it in grp}
+            data = {it: json.load(open(p)) for it, p in paths.items()}
+            at = {}
+            for it, d in data.items():
+                for pi, p in enumerate(d["parts"]):
+                    if p["part"] == "garment":
+                        for vi, v in enumerate(p["verts"]):
+                            at.setdefault(tuple(int(round(x * 2e4)) for x in v), []).append((it, pi, vi))
+            n, worst = 0, 0.0
+            for hits in at.values():
+                if len({h[0] for h in hits}) < 2:
+                    continue
+                n += 1
+                per = {}                      # one vote per item, not per UV copy
+                for it, pi, vi in hits:
+                    per[it] = (data[it]["parts"][pi]["weights"][vi], data[it]["parts"][pi]["normals"][vi])
+                acc, nr = {}, np.zeros(3)
+                for ws, nn in per.values():
+                    nr += nn
+                    for b, x in ws:
+                        acc[b] = acc.get(b, 0.0) + x / len(per)
+                worst = max([worst] + [0.5 * sum(abs(dict(ws).get(b, 0.0) - acc.get(b, 0.0)) for b in acc) for ws, _ in per.values()])
+                top = sorted(acc.items(), key=lambda q: (-q[1], q[0]))[:4]
+                tot = sum(x for _, x in top)
+                ws = [[b, x / tot] for b, x in top if x > 1e-4]
+                nr = (nr / max(np.linalg.norm(nr), 1e-9)).tolist()
+                for it, pi, vi in hits:
+                    data[it]["parts"][pi]["weights"][vi] = ws
+                    data[it]["parts"][pi]["normals"][vi] = nr
+            if not n:
+                raise SystemExit(f"seams {grp} {sex}: the pieces share no points")
+            for it, p in paths.items():
+                json.dump(data[it], open(p, "w"))
+            print(f"  seams {sex}: {n} shared points between {len(grp)} pieces, weights moved by at most {worst:.2f}")
+
+
 def process(item, male, female, raw):
     c = dict(fit.CFG[item])
     kind = c["kind"]
@@ -607,7 +873,17 @@ def process(item, male, female, raw):
                 t = (t * t * (3 - 2 * t))[:, None]
                 vb.set_verts(g, G * (1 - t) + pre * t)
                 w = gg.garment_weights(g, surf, reg, c, kind, B, nb)
+        if d.get("stiff"):
+            w = stiffen(w, d["stiff"], widx, item)
+        if d.get("pins"):
+            w = pin_weights(w, d["pins"], widx, B, item)
         parts_out = gg.export_parts(g, w, tex, c)
+        if c.get("swing"):
+            swing_bone(item, c, d, parts_out[0])
+        if d.get("panels"):
+            panel_bones(item, sex, c, d, parts_out[0])
+        if d.get("on"):
+            mark_on(d, parts_out[0])
         jai = None
         if d.get("jute"):
             jp, jai = jute_part(item, d["jute"], g, pre, w, surf, reg)
@@ -628,6 +904,8 @@ def process(item, male, female, raw):
                 pm = surf.eval(a)[0]
                 pf = surf.eval(a, fsurf)[0] if same else fsurf.nearest(pm, {reg[i]})[0]
                 F[i] = G[i] + (pf - pm)
+            if d.get("origin") is not None and c.get("swing"):
+                raise SystemExit(f"{item}: a swinging piece needs its own female object (its pivot moves with it)")
             female = dict(d, V=F[widx])   # back to the un-welded vertex list the female mesh is rebuilt from
             if jai is not None:           # the cards move with their anchors (pre -> clean-up -> female offset)
                 J, DF = d["jute"], (F - pre)[jai]
@@ -656,6 +934,8 @@ def main():
         return (r, it)
     for item, m in sorted(males.items(), key=lambda kv: rank(kv[0])):
         process(item, m, females.get(item), raw)
+    weld_seams([g for g in (vb.vc_pack.PACK or {}).get("seams", []) if not only or any(i in only for i in g)])
+    lie_on([i for i in males if i in fit.CFG])
     print("DONE", len(males), "items")
 
 

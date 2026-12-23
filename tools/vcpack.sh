@@ -81,6 +81,7 @@ case "$cmd" in
     # skin the garments hide (items with "hide_skin": true): build/out/<Item>_skin.json for make_mod
     bl skin_cover "^  |Error|Traceback" -P tools/skin_cover.py
     python tools/prep_textures.py
+    python tools/dye_maps.py "$VC_PACK"      # only for textures listed under "dyes" in pack.json
     python tools/pack_unity.py > /dev/null
     rm -f "$VC_PACK/build/unity_build.log"   # a stale "[VC] built" must not pass for this run's
     "$UNITY" -batchmode -quit -nographics -projectPath "$PWD/unity" -executeMethod BuildClothing.Build \

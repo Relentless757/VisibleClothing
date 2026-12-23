@@ -980,6 +980,9 @@ def fp_safe_weights(weights, kind):
 
 
 def garment_weights(g, surf, reg, c, kind, B, nb):
+    if c.get("rigid_bone"):   # pack.json: a hard piece that moves as one with a single bone (a gas mask: "Head")
+        assert c["rigid_bone"] in B, f'"rigid_bone": no bone {c["rigid_bone"]!r} in the body'
+        return [[[c["rigid_bone"], 1.0]] for _ in g.data.vertices]
     wa, wf = weight_setup(g, surf, reg, c, kind, B, nb)
     seam = 0.015 if kind in ("outfit", "shirt", "pants") else 0.0   # not gloves: neighbouring fingers are that close
     fb = weight_fallback(reg, kind)
@@ -1596,7 +1599,8 @@ def export_parts(g, weights, tex, c):
         fr = np.zeros(len(g.data.vertices), np.float32); g.data.attributes["vc_free"].data.foreach_get("value", fr)
         drape = export(g, weights, tex, "drape", polys=lambda pi: flag[pi] == 1, cloth=fr)
         drape["cloth_max"] = float(c["cloth"].get("max_distance", 0.06))
-        out = [export(g, weights, tex, "garment", polys=lambda pi: flag[pi] == 0), drape]
+        rest = export(g, weights, tex, "garment", polys=lambda pi: flag[pi] == 0)
+        out = [q for q in (rest, drape) if q["tris"]]        # an item that is all cloth has no other part
     elif free is None:
         out = [export(g, weights, tex, "garment")]
     else:

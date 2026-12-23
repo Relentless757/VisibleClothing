@@ -21,7 +21,8 @@ pack.json:
     "pieces": {"MilitaryHelmet": {"bonus": "stun"}, ...},  // pack item id -> piece bonus (a key of BONUS), plus
                                        //   optional "class" (this piece's own light | medium | heavy, e.g. three
                                        //   outfits of one set in three weights) and "groups" (more ArmorGroups the
-                                       //   piece also counts for: gloves worn with two sets)
+                                       //   piece also counts for: gloves worn with two sets) and "tags" (more item
+                                       //   tags, e.g. the one a helmet mod's "installable_tags" asks for)
     "shared_pieces": {"hands": "armorGhillieGloves"}   // optional: slot -> a piece of ANOTHER pack that names this
                                        //   set's group in its "groups"; it counts toward this set's full set
                                        //   (tools/combine_packs.py checks the other pack really does)
@@ -211,6 +212,14 @@ def piece_groups(cfg, it):
     return ",".join(dict.fromkeys([cfg["group"]] + extra))   # no group twice: the game would count the piece twice
 
 
+def piece_tags(cfg, it):
+    """The piece's own extra item "tags"."""
+    extra = cfg["pieces"][it["id"]].get("tags") or []
+    if not isinstance(extra, list) or not all(isinstance(t, str) and re.fullmatch(r"\w+", t) for t in extra):
+        raise SystemExit(f'armor_set: {it["id"]} "tags": {extra!r} is not a list of tag names')
+    return extra
+
+
 def set_size(cfg, pieces):
     """Pieces in a full set: one per slot among the set's own pieces and its "shared_pieces" (other packs')."""
     shared = cfg.get("shared_pieces") or {}
@@ -239,7 +248,7 @@ def item_body(cfg, it, indent="\t\t\t"):
     base = base.replace("</effect_group>", "\t" + bonus[1] + "\n\t</effect_group>")
     rows = [f'<property name="DisplayType" value="{gi}"/>',
             f'<property name="ArmorGroup" value="{piece_groups(cfg, it)}"/>',
-            f'<property name="Tags" value="{_tags(vx, None)}"/>',
+            f'<property name="Tags" value="{",".join([_tags(vx, None)] + piece_tags(cfg, it))}"/>',
             f'<property name="EquipSlot" value="{equip}"/>',
             # in the cosmetics window like vanilla armor: Visible Clothing 1.3.0+ gives VisibleClothingCosmetic items a
             # cosmetic id, so scrapping a piece unlocks it (without an id it would sit there locked forever)

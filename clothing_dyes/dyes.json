@@ -1,0 +1,49 @@
+{
+  "dyes": {
+    "ClothingHeadT1": {
+      "zones": 1
+    },
+    "ClothingHeadT2": {
+      "zones": 1
+    },
+    "ClothingHeadT3": {
+      "zones": "ClothingHeadT3_zones.png"
+    },
+    "ClothingOutfitT1": {
+      "zones": 1
+    },
+    "ClothingOutfitT2": {
+      "zones": "ClothingOutfitT2_zones.png"
+    },
+    "ClothingOutfitT3": {
+      "zones": "ClothingOutfitT3_zones.png"
+    },
+    "ClothingPantsT1": {
+      "zones": 2
+    },
+    "ClothingPantsT2": {
+      "zones": "ClothingPantsT2_zones.png"
+    },
+    "ClothingPantsT3": {
+      "zones": "ClothingPantsT3_zones.png"
+    },
+    "ClothingHandsT1": {
+      "zones": 1
+    },
+    "ClothingHandsT2": {
+      "zones": "ClothingHandsT2_zones.png"
+    },
+    "ClothingHandsT3": {
+      "zones": "ClothingHandsT3_zones.png"
+    },
+    "ClothingFeetT1": {
+      "zones": 1
+    },
+    "ClothingFeetT2": {
+      "zones": "ClothingFeetT2_zones.png"
+    },
+    "ClothingFeetT3": {
+      "zones": "ClothingFeetT3_zones.png"
+    }
+  }
+}

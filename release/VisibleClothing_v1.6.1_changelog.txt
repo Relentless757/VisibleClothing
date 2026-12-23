@@ -1,0 +1,32 @@
+Tested on 7 Days to Die 3.5.
+
+Version 1.6.1
+- Hiding is harder. The still-crouch camouflage only starts once nothing is targeting you, so a zombie or other enemy that is after you has to lose track of you first.
+- Looking around ends hiding. Turn your view and you are seen again, so you have to hold still.
+
+Version 1.6.0
+- Ghillie-style jute strands on clothing packs are drawn with the game's own character shader, so they are lit like vanilla gear.
+- Jute strands sway and trail behind as you move instead of staying stiff.
+- Packs can add a still-camouflage set bonus (Elisk's Armor Pack uses it): crouch and hold still for 2 seconds and enemies stop seeing you until you move, stand up, make a noise or hurt something.
+
+Version 1.5.0
+- Cloth physics for pieces such as a helmet's rear drape. The drape swings and settles as you move, also on NPCs wearing the gear.
+- A drape stays on screen when the game turns cloth physics off for a character, and it holds still while you ride in a vehicle.
+
+Version 1.4.0
+- Skin no longer pokes through pack outfits at the elbows, knees, shoulders and armpits: body skin under a covering piece is hidden. Wrists, neck and ankles still show.
+- Better materials: fabric looks matte, plates look glossy, and metal parts look like metal.
+- Visors on helmets are see-through.
+
+Version 1.3.0
+- Clothing-pack armor now appears in the cosmetics menu.
+- Pack pieces unlock by scrapping one of each, the same way vanilla armor does.
+- Once unlocked, a pack piece can be worn as a cosmetic over other armor, for example pieces from Elisk's Armor Pack.
+
+Page text to update (for Elisk):
+- Header: "Version 1.2.0 | Author: Elisk | 7 Days to Die V3.2, V3.3 and V3.4". The version is now 1.6.1, and only 3.5 has been tested for 1.3.0 and later.
+- Changelog, 1.2.0 entry: "runs on V3.2, V3.3 and V3.4 (one download for all three)". Not claimed for 1.3.0 and later; the 1.3.0 to 1.6.1 entries are missing from the page.
+- Overview block: "It adds no new items or blocks; it only changes how the existing clothing looks." Since 1.3.0 it also adds buff definitions (1.6.0) and cosmetic ids for pack armor (1.3.0).
+- Compatibility: "This mod patches the game's character equipment building code (SDCSUtils.setupEquipment and Stitch, plus the boot variant lookup)". It now also patches cloth simulation, skin hiding, the stealth/AI code and the damage path for the 1.4.0 to 1.6.1 features.
+- Uninstall: "It is safe to remove from an existing save for the same reason." Packs add cosmetic ids, so the page should say to remove any clothing packs first.
+- Credits: "3D models were generated with Tripo AI and hand-fitted by the author in Blender." Pack textures are now upscaled with an AI upscaler (4x-UltraSharp), if you want that credited.

@@ -18,6 +18,7 @@ A metallic map that is mostly bright is a bad export for cloth (it would make wo
 
 Per-item options (OVERRIDE below, or the item's entry in a pack's pack.json):
   rough_min  roughness floor (default 0.7)          no_metal  zero the metallic map
+  metal_ok   keep a mostly metal map (a hard piece baked in Blender)
   grain      surface grain, see tools/surface_grain.py: {"mm", "strength", "rough_floor"}
   upscale    target size (e.g. 4096) for an albedo / normal map smaller than that: AI-upscaled with
              tools/ai_upscale.py (4x-UltraSharp under ComfyUI's Python on this machine; VC_UPSCALE_PY and
@@ -133,7 +134,7 @@ def prep(item):
     folder = vc_pack.texture_dir(item)
     m = find(folder) if folder else {}
     o = dict(OVERRIDE.get(item, {}), **{k_: v for k_, v in ((vc_pack.items() or {}).get(item) or {}).items()
-                                         if k_ in ("rough_min", "no_metal", "grain", "upscale")})
+                                         if k_ in ("rough_min", "no_metal", "metal_ok", "grain", "upscale")})
     up = int(o.get("upscale") or 0)
     note = []
     size = None
@@ -157,7 +158,10 @@ def prep(item):
             gi = material_map.NAMES.index("glass")
             if (ids_a == gi).any():
                 op = load(m["opacity"], "L", size) if "opacity" in m else None
-                glass_texture(alb, ids_a == gi, op).save(glass_png)
+                if ((vc_pack.items() or {}).get(item) or {}).get("glass_as_painted") and op is not None:
+                    Image.merge("RGBA", (*alb.split(), op.point(lambda x: min(max(x, 25), 217)))).save(glass_png)   # smoked glass
+                else:
+                    glass_texture(alb, ids_a == gi, op).save(glass_png)
                 note.append("glass" + (" (opacity map)" if op is not None else ""))
         alb.save(os.path.join(OUT, f"{item}.png"))
     elif os.path.exists(os.path.join(OUT, f"{item}.png")):
@@ -176,7 +180,7 @@ def prep(item):
     metal = np.asarray(load(m["metal"], "L", S), np.float32) / 255 if "metal" in m else np.zeros((S, S), np.float32)
     if o.get("no_metal"):
         metal[:] = 0
-    if metal.mean() > 0.25:
+    if metal.mean() > 0.25 and not o.get("metal_ok"):
         note.append(f"metallic ignored (mean {metal.mean():.2f})")
         metal[:] = 0
     ids_s = material_map.load_ids(mat_png, S) if mat_png else None

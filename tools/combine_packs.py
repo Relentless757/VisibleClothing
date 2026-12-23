@@ -17,6 +17,8 @@ Output, <dir>/dist/<name>/:
 - Resources/: every pack's bundle, unchanged. Items point at #@modfolder:Resources/<bundle>.unity3d, which resolves
   in the combined folder just as it did in the pack's own;
 - UIAtlases/: every pack's icons (a file in two packs stops the build);
+- SonjaArmorDyes.xml from the camo pack (tools/build_camos.py), in the mod's root folder, where LittleRedSonja's Never
+  Enough Colors looks for it;
 - ModInfo.xml (written last: tools/deploy.py treats a pack file newer than it as a stale combine) and README.txt.
 A file in a pack's mod folder that isn't one of these stops the build, so nothing is silently dropped.
 An armor set's "shared_pieces" (tools/armor_set.py: another pack's piece that also counts toward this set) are checked
@@ -109,7 +111,7 @@ def main():
                             sys.exit(f"ABORT: localization key {key} is in both {loc_keys[key]} and {mod}")
                         loc_keys[key] = mod
                         loc_rows.append(row)
-                elif rel.startswith("Resources/") or rel.startswith("UIAtlases/"):
+                elif rel.startswith("Resources/") or rel.startswith("UIAtlases/") or rel == deploy.DYE_LIST:
                     copies.append((src, rel))
                 else:
                     sys.exit(f"ABORT: {mod}/{rel}: combine_packs.py doesn't know this file; add it to the tool")
@@ -139,14 +141,20 @@ def main():
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
 
-    sets = [f"- {cfg_name(st)} {version_of(os.path.join(st, 'ModInfo.xml'))} (as a separate mod: {mod})"
-            for _, mod, st in packs]
+    worn = [(mod, st) for _, mod, st in packs if os.path.isdir(os.path.join(st, "Config"))]      # not the camo tiles
+    sets = [f"- {cfg_name(st)} {version_of(os.path.join(st, 'ModInfo.xml'))} (as a separate mod: {mod})" for mod, st in worn]
+    if os.path.isfile(os.path.join(out, deploy.DYE_LIST)):
+        n = len(ET.parse(os.path.join(out, deploy.DYE_LIST)).getroot().findall("Color"))
+        sets += ["", "Dyes: with LittleRedSonja's Never Enough Colors installed too (not included), every piece of the five sets takes dyes: pick them in the",
+                 f"Modify window. Its color list also gets {n} camo patterns from this pack (\"Camo ...\"), which show as real camo on this",
+                 "pack's armor and on Visible Clothing's clothing, and as their average color on other armor. Needs Visible Clothing",
+                 "1.10.0 or later."]
     readme = [f"{cfg['display_name']} {cfg['version']} by {cfg['author']}", "",
               cfg["description"], "",
               "For 7 Days to Die V3.2 and later. Requires the VisibleClothing mod, "
               f"{'.'.join(map(str, needs))} or later. Install: extract so you have",
               f"Mods/{name}/ModInfo.xml next to Mods/VisibleClothing/. Remove any of these separate pack folders",
-              "you have installed: " + ", ".join(mod for _, mod, _ in packs) + " (otherwise their items are defined twice).", "",
+              "you have installed: " + ", ".join(mod for mod, _ in worn) + " (otherwise their items are defined twice).", "",
               "Sets:"] + sets
     open(os.path.join(out, "README.txt"), "w", encoding="utf-8", newline="").write(CRLF.join(readme) + CRLF)
     modinfo = (f'<?xml version="1.0" encoding="UTF-8"?>{CRLF}<xml>{CRLF}'
@@ -164,6 +172,11 @@ def main():
 SLOT_EQUIP = {"head": "Head", "outfit": "Chest", "hands": "Hands", "feet": "Feet"}
 
 
+def armor_set_of(root, pack):
+    p = os.path.join(root, pack, "pack.json")      # the camo pack has none
+    return (json.load(open(p, encoding="utf-8")).get("armor_set") or {}) if os.path.isfile(p) else {}
+
+
 def check_shared(root, packs):
     """Every pack's armor_set "shared_pieces": built in another pack, in that slot, carrying this set's group."""
     built = {}   # item name -> (mod, EquipSlot, [ArmorGroup...])
@@ -176,7 +189,7 @@ def check_shared(root, packs):
             if "ArmorGroup" in props:
                 built[it.get("name")] = (mod, props.get("EquipSlot"), props["ArmorGroup"].split(","))
     for pack, mod, _ in packs:
-        aset = json.load(open(os.path.join(root, pack, "pack.json"), encoding="utf-8")).get("armor_set") or {}
+        aset = armor_set_of(root, pack)
         for slot, item in (aset.get("shared_pieces") or {}).items():
             got = built.get(item)
             if not got or got[0] == mod:
@@ -191,7 +204,7 @@ def check_shared(root, packs):
     # the set's ArmorGroupCount goes past its size and the bonus (Equals n) can never come on
     owner = {}   # group -> the shared pieces its set lists
     for pack, mod, _ in packs:
-        aset = json.load(open(os.path.join(root, pack, "pack.json"), encoding="utf-8")).get("armor_set") or {}
+        aset = armor_set_of(root, pack)
         if aset.get("group"):
             owner[aset["group"]] = set((aset.get("shared_pieces") or {}).values())
     for item, (mod, _, groups) in built.items():

@@ -40,6 +40,9 @@ public static class BuildClothing
     {
         public string name;         // "strings" (T1 drawstrings, pinned by height) or "drape" (per-vertex cloth[])
         public float maxDistance;   // drape: how far a freedom-1 vertex may swing from its skinned place (m)
+        public float solver;        // drape, optional: solver steps per second
+        public bool inertiaSet;     // drape, optional: velocityScale and accelerationScale say how much of the player's motion the cloth feels
+        public float velocityScale, accelerationScale;
     }
 
     [Serializable]
@@ -48,6 +51,7 @@ public static class BuildClothing
         public string prefab, part, sex;
         public string[] boneNames;
         public Child child;   // optional cloth-simulated piece (drawstrings, a helmet's nape drape)
+        public Child[] cloths; // more cloth pieces, each its own renderer (a cape next to a coat's skirt)
         public MeshData jute; // optional jute strand cards (tools/jute_cards.py): static child, alpha-cut material
         public Spring[] springs; // optional jute swing bones (tools/pack_unity.py jute_springs), moved by the DLL
     }
@@ -117,6 +121,11 @@ public static class BuildClothing
             var ti = (TextureImporter)AssetImporter.GetAtPath(path.Replace('\\', '/'));
             string fn = Path.GetFileNameWithoutExtension(path);
             bool normal = fn.EndsWith("_n"), rmoe = fn.EndsWith("_rmoe"), glass = fn.EndsWith("_glass");
+            if (fn.EndsWith("_zones") || fn.EndsWith("_tone"))
+            {
+                ImportDyeMap(ti, fn.EndsWith("_tone"), sizes.TryGetValue(fn, out int ds) ? ds : 1024);
+                continue;
+            }
             bool jute = fn.EndsWith("_jute");   // strand atlas (tools/jute_texture.py): alpha = strand coverage, cut at 0.5
             // hats, gloves and socks are small on screen: 1K is plenty; roughness/metal/occlusion is low frequency
             int max = sizes.TryGetValue(fn, out int sz) ? sz : (rmoe ? 1024 : 2048);
@@ -138,6 +147,97 @@ public static class BuildClothing
             ti.textureCompression = TextureImporterCompression.CompressedHQ;
             ti.SaveAndReimport();
         }
+    }
+
+    /// <summary>
+    /// Dye maps (tools/dye_maps.py): which dye slot a spot belongs to (four channels) and how bright its cloth is by itself
+    /// (one channel). Numbers, not colors: linear, and only read by the painter (VCDye.shader).
+    /// </summary>
+    static void ImportDyeMap(TextureImporter ti, bool tone, int max)
+    {
+        var type = tone ? TextureImporterType.SingleChannel : TextureImporterType.Default;
+        if (ti.textureType == type && ti.maxTextureSize == max && !ti.sRGBTexture && ti.textureCompression == TextureImporterCompression.CompressedHQ)
+            return;
+        ti.textureType = type;
+        if (tone)
+        {
+            var st = new TextureImporterSettings();
+            ti.ReadTextureSettings(st);
+            st.singleChannelComponent = TextureImporterSingleChannelComponent.Red;
+            ti.SetTextureSettings(st);
+        }
+        ti.sRGBTexture = false;
+        ti.alphaSource = tone ? TextureImporterAlphaSource.None : TextureImporterAlphaSource.FromInput;
+        ti.alphaIsTransparency = false;
+        ti.mipmapEnabled = true;
+        ti.maxTextureSize = max;
+        ti.textureCompression = TextureImporterCompression.CompressedHQ;
+        ti.SaveAndReimport();
+    }
+
+    /// <summary>The dye maps ride where Standard has unused slots; the DLL's GearDyes.Register reads them back.</summary>
+    static void SetDyeMaps(Material mat, string texName)
+    {
+        mat.SetTexture("_DetailAlbedoMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}_zones.png"));
+        mat.SetTexture("_ParallaxMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}_tone.png"));
+        mat.DisableKeyword("_DETAIL_MULX2");
+        mat.DisableKeyword("_PARALLAXMAP");
+    }
+
+    /// <summary>
+    /// The painter for dyed gear: a material with VCDye.shader, in its own small bundle for the mod's Resources folder. The dye
+    /// maps of the mod's own clothing (tools/dye_maps.py clothing) lie next to it, so the big clothing bundle stays as it is.
+    /// </summary>
+    public static void BuildDyePainter()
+    {
+        const string path = "Assets/VCDye/VCDye.mat";
+        AssetDatabase.Refresh();
+        var shader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/VCDye/VCDye.shader");
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (mat == null)
+            AssetDatabase.CreateAsset(mat = new Material(shader), path);
+        mat.shader = shader;
+        EditorUtility.SetDirty(mat);
+        AssetDatabase.SaveAssets();
+        var maps = Directory.Exists("Assets/VCDye/Clothing") ? Directory.GetFiles("Assets/VCDye/Clothing", "*.png") : new string[0];
+        maps = maps.Select(f => f.Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal).ToArray();
+        foreach (string f in maps)
+            ImportDyeMap((TextureImporter)AssetImporter.GetAtPath(f), f.EndsWith("_tone.png"), 1024);
+        OneBundle("vc_dye.unity3d", new[] { path }.Concat(maps).ToArray());
+    }
+
+    /// <summary>A folder of camo tiles (-vcRoot, copied there by tools/build_camos.py) as one bundle (-vcBundle).</summary>
+    public static void BuildCamos()
+    {
+        Root = Arg("-vcRoot", "Assets/VC/Packs/Camos");
+        AssetDatabase.Refresh();
+        var files = Directory.GetFiles(Root, "*.png").Select(f => f.Replace('\\', '/')).OrderBy(f => f, StringComparer.Ordinal).ToArray();
+        foreach (string f in files)
+        {
+            var ti = (TextureImporter)AssetImporter.GetAtPath(f);
+            ti.sRGBTexture = true;
+            ti.alphaSource = TextureImporterAlphaSource.None;
+            ti.wrapMode = TextureWrapMode.Repeat;
+            ti.filterMode = FilterMode.Trilinear;
+            ti.mipmapEnabled = true;
+            ti.anisoLevel = 4;
+            ti.maxTextureSize = 1024;
+            ti.textureCompression = TextureImporterCompression.CompressedHQ;
+            ti.SaveAndReimport();
+        }
+        OneBundle(Arg("-vcBundle", "camos.unity3d"), files);
+    }
+
+    static void OneBundle(string name, params string[] assets)
+    {
+        var outDir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "BundleOut"));
+        Directory.CreateDirectory(outDir);
+        var build = new AssetBundleBuild { assetBundleName = name, assetNames = assets };
+        var done = BuildPipeline.BuildAssetBundles(outDir, new[] { build },
+            BuildAssetBundleOptions.ChunkBasedCompression | BuildAssetBundleOptions.StrictMode, BuildTarget.StandaloneWindows64);
+        if (done == null)
+            throw new Exception("bundle " + name + " failed");
+        Debug.Log($"[VC] built {assets.Length} assets -> {outDir}/{name}");
     }
 
     /// <summary>
@@ -199,6 +299,7 @@ public static class BuildClothing
         mat.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}.png"));
         // RMOE (tools/pack_unity.py jute_rmoe) for the game's shader, which the DLL swaps in (Standard is a fallback)
         mat.SetTexture("_DetailMask", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}_rmoe.png"));
+        SetDyeMaps(mat, texName);
         mat.SetColor("_Color", Color.white);
         mat.SetTexture("_BumpMap", null);
         mat.DisableKeyword("_NORMALMAP");
@@ -240,6 +341,7 @@ public static class BuildClothing
         mat.SetFloat("_BumpScale", 1f);
         if (nrm) mat.EnableKeyword("_NORMALMAP"); else mat.DisableKeyword("_NORMALMAP");
         mat.SetTexture("_DetailMask", AssetDatabase.LoadAssetAtPath<Texture2D>($"{Root}/Textures/{texName}_rmoe.png"));
+        SetDyeMaps(mat, texName);
         mat.SetTexture("_MetallicGlossMap", null);
         mat.DisableKeyword("_METALLICGLOSSMAP");
         // opaque: the garment geometry itself carries the shape (holes, straps, cuffs)
@@ -310,7 +412,7 @@ public static class BuildClothing
     static void AddCloth(GameObject go, Mesh mesh, Child c)
     {
         bool drape = c.cloth != null && c.cloth.Length == mesh.vertexCount && c.maxDistance > 0f;
-        if (c.name == "drape" && !drape)
+        if (c.name != "strings" && !drape)
             throw new Exception($"{go.name}: drape without usable per-vertex freedom ({c.cloth?.Length ?? 0} values for " +
                                 $"{mesh.vertexCount} vertices, maxDistance {c.maxDistance})");
         var cloth = go.AddComponent<Cloth>();
@@ -331,6 +433,13 @@ public static class BuildClothing
             cloth.friction = 0.4f;
             cloth.worldVelocityScale = 0.5f;
             cloth.worldAccelerationScale = 0.8f;
+            if (c.solver > 0f)
+                cloth.clothSolverFrequency = c.solver;
+            if (c.inertiaSet)
+            {
+                cloth.worldVelocityScale = c.velocityScale;
+                cloth.worldAccelerationScale = c.accelerationScale;
+            }
         }
 
         // cloth particles = mesh vertices welded by position, in first-seen order
@@ -443,14 +552,16 @@ public static class BuildClothing
         var map = root.AddComponent<GearBoneMap>();
         map.parts.Add(new GearBoneMap.PartBones { partName = g.part, bones = smrBones.Concat(new[] { byName["Hips"] }).Distinct().ToList() });
 
-        if (g.child != null && g.child.verts != null && g.child.verts.Length > 0)
+        foreach (Child c in new[] { g.child }.Concat(g.cloths ?? new Child[0]))
         {
+            if (c == null || c.verts == null || c.verts.Length == 0)
+                continue;
             // Stitch() instantiates the part with its children and remaps every child SMR's bones, and wires
             // any Cloth it finds to the rig's capsule colliders, the same way vanilla gear cloth works.
-            var cg = new GameObject(g.part + "_" + g.child.name);
+            var cg = new GameObject(g.part + "_" + c.name);
             cg.transform.SetParent(partGo.transform, false);
-            var csmr = AddSkinned(cg, g.child, g.prefab + "_" + g.child.name, smrBones, byName["Hips"], "_cloth");
-            AddCloth(cg, csmr.sharedMesh, g.child);
+            var csmr = AddSkinned(cg, c, g.prefab + "_" + c.name, smrBones, byName["Hips"], "_cloth");
+            AddCloth(cg, csmr.sharedMesh, c);
         }
 
         if (g.jute != null && g.jute.verts != null && g.jute.verts.Length > 0)

@@ -24,6 +24,10 @@ unity/UserSettings/
 src/bin/
 src/obj/
 
+# dye maps made by tools/dye_maps.py clothing (their sources are in clothing_dyes/)
+unity/Assets/VCDye/Clothing/
+unity/Assets/VCDye/Clothing.meta
+
 # --- misc ---
 __pycache__/
 *.pyc

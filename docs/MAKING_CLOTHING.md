@@ -135,7 +135,7 @@ sleeve ends that are inside a glove are pushed out over it (`over_gloves`).
 | `kind` | `head`, `outfit` / `shirt` (chest), `pants`, `hands`, `feet` |
 | `model` | model file, default `models/<id>.fbx`; several meshes are joined |
 | `textures` | texture folder, default `models/<id>.fbm` (else the fitting file's image, matte). Maps found by name: `*_basecolor`, `*_normal`, `*_roughness`, `*_metallic`, `*_opacity`, and `*_occlusion` (ambient occlusion, into the RMOE map's B; without it, none) |
-| `texture_size` | the largest size its textures are imported at (e.g. `2048` for small pouches merged into an outfit, which would otherwise get the outfit's 4096) |
+| `texture_size` | the largest size its textures are imported at (e.g. `2048` for small pouches merged into an outfit, which would otherwise get the outfit's 4096). Headgear, gloves and boots get 2048 unless this says otherwise (`4096` for gloves with fine detail) |
 | `texture_from` | the `id` of another item of the pack whose texture this one is drawn with (a reshaped copy of it with the same UVs, e.g. the Army Combat light carrier's shirt, tucked under its straps). The texture is stored once; this item gets no `textures` of its own |
 | `game_item` | the item this model is for: an existing clothing item, or the name of a new one |
 | `new_item` | create `game_item`: `{"extends": "clothingHeadT1", "name": "...", "description": "...", "icon": "...", "icon_tint": "ff0000", "properties": {"EconomicValue": "300"}}` |
@@ -147,13 +147,16 @@ sleeve ends that are inside a glove are pushed out over it (`over_gloves`).
 | `under` | items this one is pulled under (e.g. a tucked shirt under its pants, a balaclava under shirts) |
 | `over_gloves` | shirts and outfits: `false` = don't push the sleeve ends out over the gloves (a vest or plate carrier with no sleeves). Default `true`: Visible Clothing's three glove liners, the pack's own gloves and those of the packs in `"worn_with"` (pack.json top level: `["../OtherPack"]`, other pack folders whose built gloves are worn with this pack's outfits; their `build/out` is read, not rebuilt, so rebuild this pack after refitting those gloves) |
 | `strings` | `true`: small loose pieces at the front of the waist get cloth physics (drawstrings) |
-| `cloth` | fitting-file pieces (`from_fitting_blend.py`): part of the mesh swings as Unity Cloth, e.g. a helmet's nape drape: `{"group": "<vertex group: the faces to simulate>", "freedom": "<vertex group: 0 = fixed .. 1 = loose>", "max_distance": 0.06}` (m a freedom-1 vertex may move), optional `"outer": "<vertex group: the outer side only>"`. A modeled flap with thickness (outer side, inner side, rim) keeps only its outer side, drawn two-sided by the game's cloth shader; the rest of the mesh stays skinned. Without `outer` the build works the sides out from the shape (each face and the face behind it go to opposite sides, smooth neighbors to the same side) and stops if more than 1% of the triangles come out doubled or a hole opens: then paint `outer`. Needs Visible Clothing 1.5.0+ (keeps the piece drawn when the game turns cloth off, e.g. in a vehicle). Each particle gets `maxDistance = freedom x max_distance` and a backstop along its normal, so the flap swings out but can't sag in. Unity Cloth ignores blend shapes: the per-head hat shapes don't move the flap, so keep its fixed edge away from the head (RIOT: at most 3.8 mm off). See `packs/RIOTArmor/README.md` |
+| `cloth` | fitting-file pieces (`from_fitting_blend.py`): part of the mesh swings as Unity Cloth, e.g. a helmet's nape drape: `{"group": "<vertex group: the faces to simulate>", "freedom": "<vertex group: 0 = fixed .. 1 = loose>", "max_distance": 0.06}` (m a freedom-1 vertex may move), optional `"outer": "<vertex group: the outer side only>"`. A modeled flap with thickness (outer side, inner side, rim) keeps only its outer side, drawn two-sided (in 3.5 only with Visible Clothing 1.8.0+: older versions show its inside as a hole there); the rest of the mesh stays skinned. `"name": "cape"`: a further cloth piece of the same outfit gets its own renderer and `max_distance` (merge it in as an item of its own; the first one needs no name). `"sheet": true`: the piece is modeled as one layer (a coat's skirt, a cape), so every face of the group is simulated. `"solver": 240` (steps per second, default 120) and `"inertia": [0.2, 0.5]` (how much of the player's speed and acceleration it feels, default 0.5 and 0.8) calm a piece that clips. **Unity's cloth overshoots these limits, sideways too**, so leave about 2 cm of room under a loose piece and check it with `tools/cloth_probe.py`, which plays the built outfit with the real cloth. Without `outer` or `sheet` the build works the sides out from the shape (each face and the face behind it go to opposite sides, smooth neighbors to the same side) and stops if more than 1% of the triangles come out doubled or a hole opens: then paint `outer`. Needs Visible Clothing 1.5.0+ (keeps the piece drawn when the game turns cloth off, e.g. in a vehicle). Each particle gets `maxDistance = freedom x max_distance` and a backstop along its normal, so the flap swings out but can't sag in. Unity Cloth ignores blend shapes: the per-head hat shapes don't move the flap, so keep its fixed edge away from the head (RIOT: at most 3.8 mm off). See `packs/RIOTArmor/README.md` |
+| `swing` | fitting-file pieces merged into an outfit: a hard piece that hangs from its object's origin and swings there, `{"parent": "Hips", "max_angle": 40}`. 30 or more hangs freely, less is clipped on and only wobbles. Needs Visible Clothing 1.8.0+ |
+| `first_person_top` | outfits with bulky shoulders: height in m (e.g. `1.42`) above which everything out to the shoulder caps is marked to be left out in first person, as vanilla marks its gear. Default: only what is near the neck. Since 1.11.1 the top of a sleeve stays all the same (see First person below) |
+| `fixed_shape` | heads that hide the character's own head (`excludes` head): no per-head blend shapes |
 | `neck_tight`, `neck_gap` | hats: the neck below `Neck + neck_tight` m hugs the skin at `neck_gap` m (so collars cover it) |
-| `rough_min`, `no_metal` | texture: minimum roughness (default 0.7), ignore the metallic map |
+| `rough_min`, `no_metal`, `metal_ok` | texture: minimum roughness (default 0.7), ignore the metallic map, keep a metallic map that is mostly metal (ignored otherwise) |
 | `grain` | texture came out smooth / plastic: add fabric grain on the 3D surface, `{"mm": 1.2, "strength": 1.0}` |
 | `upscale` | maps smaller than this (e.g. `4096`, for a whole outfit on one 2048 Tripo map) are AI-upscaled (albedo + normal; `tools/ai_upscale.py`, needs a Python with torch + spandrel and an upscale model: `VC_UPSCALE_PY`, `VC_UPSCALE_MODEL`). `grain` also takes `"rough_floor": null` to keep the map's own roughness |
 | `hide_skin` | `true` (outfits, gloves, boots that enclose the skin): the build marks the base-body vertices the garment fully encloses (`tools/skin_cover.py`, writes `build/out/<id>_skin.json`) and the item gets a `VisibleClothingSkin` property; Visible Clothing 1.4.0+ then drops those body triangles while the item is drawn, so skin can't poke through when a joint bends. Skin near openings (collar, cuffs, a vest hem) stays; visible patches the garment encloses (an armpit crease, a gap between shells) are filled in, but so is any opening narrower than about 4-8 cm (slit, lacing, a small cutout or tear), so set `"skin_fill": false` on an item with deliberate openings like that. Check it with `blender -b --factory-startup -P tools/skin_cover.py -- --preview <folder>` (hidden vertices red) |
-| `single_sided` | `true`: draw the garment's faces once instead of adding an inward copy of each (the default, since a Tripo garment can be an open shell). Halves its vertices and triangles. Only for a **closed** shell wound outward: the build checks every edge (shared by exactly two triangles walking it opposite ways) and every piece's volume, and stops if either fails, since an open edge or an inside-out piece would show as a hole. `tools/uv_decimate.py` leaves meshes in that state. Cloth parts stay two-sided; jute cards are always drawn from both sides by their material. Not with a glass material map: splitting the glass off opens the rest of the part, and the check stops the build. Pants merged into an outfit (`merge_into`) follow the outfit's setting. See "Slimming a dense garment" |
+| `single_sided` | `true`: draw the garment's faces once instead of adding an inward copy of each (the default, since a Tripo garment can be an open shell). Halves its vertices and triangles. Only for a **closed** shell wound outward: the build checks every edge (shared by exactly two triangles walking it opposite ways) and every piece's volume, and stops if either fails, since an open edge or an inside-out piece would show as a hole. `tools/uv_decimate.py` leaves meshes in that state. Cloth parts stay two-sided; jute cards are always drawn from both sides by their material. Not with a glass material map: splitting the glass off opens the rest of the part, and the check stops the build. An item merged into an outfit (`merge_into`) goes by its own setting. `"unchecked"`: drawn once without the check, for small hard models whose faces are known to look outward but that aren't closed. See "Slimming a dense garment" |
 | `skin_fill` | default `true`; `false` keeps every patch some ray sees out of (no enclosed-patch filling, see `hide_skin`) |
 | `gap` | build without `--raw`: minimum distance from the skin (m) |
 | `model` | also a Tripo **GLB** (`models/<id>.glb` is found on its own when there is no `.fbx`): its maps are pulled out of the GLB (`tools/glb_textures.py`) |
@@ -164,6 +167,36 @@ sleeve ends that are inside a glove are pushed out over it (`over_gloves`).
 | `kind_over` | overrides of the fit's per-kind settings, e.g. `{"loose": 9.0}` (never pull in) |
 | `vest` | outfit / shirt: `true` = a vest or plate carrier (worn over a shirt item merged into it): every vertex takes the torso skin's weights without any arm bone (upper arm, forearm, hand and their helpers, the deltoid ones too) or the neck, so side panels and armholes stay on the body when an arm lifts. Without it, the parts near the arms follow them like sleeves |
 | `legs` | outfit / shirt: the model has trouser legs (a one-piece uniform, a jumpsuit). Below the hips each side is skinned like pants, to its own leg's bones only, blending into the torso skinning over 10 cm above the hips (`LEGS_BLEND`); higher up the torso keeps the skin's own-side hip weights. Without it an outfit takes no leg bones and the trousers stay rigid while the legs walk |
+| `first_person` | merged pieces: `false` = left out in first person (a harness with an air tank). With a mod that shows your own body in first person, connected parts that reach above 1.2 m or sit behind the back go; what's on the belt stays. A `swing` piece goes or stays as a whole |
+| `glass_as_painted` | see-through parts: `true` = the texture's own colors and the `*_opacity` map as they are (smoked glass) instead of the clear tint |
+| `rigid_bone` | every vertex follows this one bone, e.g. `"Head"` for a gas mask: a hard piece must not bend with the jaw or the neck |
+| `follow_face` | head: for a piece worn on the face that also stands well off it (a gas mask with its canister). It moves with each of the 16 faces as a whole, instead of the hat rule, which leaves whatever is more than 4.5 cm from the head where it was; then nothing sinks under any face's skin. `"smooth"` for a piece of several layers (hood, mask, helmet): what has to move out of the skin takes its surroundings along |
+| `modifier` | makes `game_item` a **helmet mod** instead of something worn, see "Helmet mods" |
+| `under_mask` | head, armor sets: `[x, y, z]`, a point on the piece of this helmet that goes away while a helmet mod with a model is worn in it (Unity meters on the male fit; the nose tip is about `[0, 1.675, 0.13]`). The whole connected piece at that point is dropped: the ghillie hood's balaclava and goggles under a gas mask |
+| `dye_slots` | 1 to 4: how many dyes this piece takes with LittleRedSonja's Never Enough Colors (needs the pack's `dyes`), see "Dyes and camo" |
+
+**Helmet mods** (Visible Clothing 1.7.0+). An item with a `modifier` block becomes an `item_modifier`: installed in a
+helmet, its model is drawn on the character with the helmet, in third person and in the inventory preview, for other
+players too. Example: `packs/GasMasks`.
+```jsonc
+{"id": "GasMaskMilitary", "kind": "head", "game_item": "modArmorGasMaskMilitary", "facial_hair_mask": "None",
+ "rigid_bone": "Head", "follow_face": true,
+ "modifier": {"name": "...", "description": "...",
+              "installable_tags": "gasMaskHelmet",   // which items take it: an item tag
+              "modifier_tags": "gasMask",            // only one mod with this tag per item
+              "radiation_resist": [75, 79, 83, 87, 91, 95],   // optional, percent at quality 1 to 6
+              "properties": {"EconomicValue": 1500, "TraderStageTemplate": "modsTier2"}}}
+```
+A helmet takes it when it has the tag: `"tags": ["gasMaskHelmet"]` in the piece's `armor_set` entry. It is drawn only
+with a helmet that has the tag, so not under a cosmetic without it, and not when the helmet is set to Hidden.
+`radiation_resist` uses the game's own radiation resistance stat, which vanilla never applies to radiation buffs; the
+DLL does (`src/RadiationResist.cs`), for any item that has it: damage only, no timers. The mod then has quality levels
+like vanilla's quality mods: found in loot and at traders at any level those allow, crafted at 1 by default (6 with
+Crafting Progression off). Loot, traders, recipes and the item card go in the pack's `Config/`; texts for them go in
+pack.json `"localization": {"key": "English text"}`.
+**Saves:** the game can't read past a stored or installed item mod whose item no longer exists (it misreads the rest of
+that inventory or container). Tell players to get rid of every such mod before they remove the pack or go back to a
+version without it.
 
 **Armor sets.** With an `armor_set` block the items become vanilla-style **armor** (armor slots, stats, mod slots,
 quality, a full-set bonus, crafting, loot and traders) instead of clothing; models and fitting are unchanged. The class
@@ -213,6 +246,41 @@ prefix does that).
 
 ---
 
+### Pins, seams and biome gear
+
+- A vertex group named `bone:<Bone>` in the fitting file (e.g. `bone:Hips` on a belt) moves that share of the skin weight
+  onto the bone: 1 = rigid with it, 0 = the automatic weights.
+- `stiff:<any name>` (e.g. `stiff:buckle`): all points of the group share their mean weights, so a buckle or a gauge doesn't
+  bend with the cloth under it. Applied before the `bone:` pins.
+- `Swing` on a piece with pack.json `"swing"`: the share of the swing each point takes, for something held at its ends (a hose:
+  0 at both ends, 1 in the middle, pinned with `bone:` groups). Without the group the whole piece swings.
+- `Panel Left` / `Panel Right` on the loose part of a long coat (Visible Clothing 1.11.0+): the front that lies on the thigh when the leg
+  comes up. 0 at the belt and toward the sides, 1 in front of the thigh. Each side gets a hinge at the belt that turns up just as far as the
+  leg needs (`GearSwingRig.Lift` in `src/BiomeGear.cs`). Don't pin a coat to the thighs instead: every crouch squeezes it between belt and leg and the pockets
+  crumple. The item needs `"panel_gap"`: how far the coat hangs in front of the trousers (m, about 0.012; smaller lifts it earlier and higher), and
+  takes `"panel_wide"`: how much further out to the side the front sits once it lies on the leg (m, 0.025 without it; more when the trousers have
+  bulky pockets on the side of the thigh). `packs/BiomeGear/scripts/panels.py`
+  makes the groups.
+- `on:<Item>` (e.g. `on:CoatSkirt`): points that lie on that item's cloth, such as pockets and buttons on a coat's loose part. They
+  move as the cloth under them. Keep the cloth right under them still (`Freedom` 0). A strap end that hangs from the belt in front of the coat takes
+  `"swing": {"parent": "Panel Left"}`: its top stays on the belt and it points to where it lies on the lifted coat (1.11.1+). Start it behind the belt, with
+  `Swing` 0 and `bone:Hips` 1 down to the belt's lower edge.
+- The game's capsules push a cloth even where it is pinned, but not what lies on it. With panels, leave the thighs out of `"cloth_colliders"` and
+  make the hidden top of the trousers slimmer (`panels.py`, `slim`).
+- Top level `"seams": [["Coat", "Gloves", "Boots", "Hood"]]`: items cut from one surface. At the points they share they
+  get the same skin weights and normals, so the cuts stay closed when the body bends. With `single_sided` they are checked
+  together; `"seams_sheets": 1` lets that many pieces be open (a patch lying on the coat).
+- Top level `"gears"` gives a biome gear item an outfit the player can show or hide with a right-click on its slot (Visible
+  Clothing 1.8.0+): `{"game_item": "biomeWeatherItem4", "body": "Coat", "head": "Hood", "hands": "Gloves", "feet":
+  "Boots", "cloth_colliders": "Hips,LeftUpLeg,RightUpLeg"}`. The pieces get no items of their own. Give the body
+  `"excludes": "head,body,hands,feet"` and `"hair_mask": "None"`; leave `head` out of it if the face shows through a visor (then
+  give the head piece `"follow_face": true`). While it shows, armor and clothing aren't drawn.
+- `"hides_attached": "tempPrefab_gridBackpack"` in a gear (Visible Clothing 1.9.0+): it has something big on its back, so
+  models hung on the player whose names start like this (here RE Inventory's worn backpack) aren't drawn while it shows.
+  In plain XML: an `SDCS` class (`TransformName` `bodyVC`) plus a `VisibleClothingGear` class on the item.
+- `tools/gear_motion.py` previews a gear pack in motion (run, turn, crouch, jump) without the game. `tools/cloth_probe.py` plays a motion on the built
+  prefab in Unity, with `BG_MOTION=<file>` the game's own animations, recorded in the running game.
+
 ### Material maps (per-part roughness, metal, see-through parts)
 
 Tripo bakes one roughness map that barely tells a knee pad from the trousers, so a whole outfit reads as one cloth.
@@ -249,6 +317,56 @@ albedo, Tripo roughness and normal-map detail; `islands()`, `comps()`, `box()`, 
 `save()` writes the PNG; `atlas_sheet()` draws numbered UV islands on the texture; `preview()` renders the item next to
 its material colors. Or paint the PNG by hand with the exact colors above (no antialiasing). Check a map with
 `python tools/material_map.py preview <pack folder> <id>`.
+
+### Dyes and camo (Never Enough Colors)
+
+With [LittleRedSonja's Never Enough Colors](https://www.nexusmods.com/7daystodie/mods/10240) installed, a pack's gear can take up
+to four dyes per piece, picked in that mod's panel in the Modify window. Visible Clothing (1.10.0) paints them into a copy of the
+piece's texture (`src/GearDyes.cs`, `unity/Assets/VCDye/VCDye.shader`). Without that mod nothing changes.
+
+In `pack.json`, next to `items`:
+
+```json
+"dyes": {
+  "MyVest":  { "zones": { "fabric": 1, "nylon": 2, "plastic": 3 } },
+  "MyPants": { "zones": "dyes/MyPants_zones.png", "camo": [1], "even": 0.65 },
+  "MyScarf": { "zones": 1 }
+}
+```
+
+and `"dye_slots": 3` on the item (how many squares the panel shows).
+
+- **`zones`**: which dye goes where. By the materials of the texture's material map (next section), as a painted picture in the
+  texture's layout (pure red, green, blue, white = dye 1 to 4, black = never dyed: patches, metal, tape; edit it in any image
+  editor and rebuild), or one number for the whole texture.
+- **`camo`**: dyes whose cloth has a printed pattern. Its colors are found and evened out, so the old print doesn't show through
+  the new color. `even` (0 to 1, default 1): how much; less keeps more of the dirt and shading of a faint print.
+- Letters, flags and bare metal much brighter than their cloth keep their color (`keep_bright`, default 3.2 times as bright; 0 = off).
+
+The build runs `tools/dye_maps.py`, which writes `<Texture>_zones.png` and `<Texture>_tone.png` (how bright the cloth is by itself)
+to `build/out`; they add about 5% to the bundle. Visible Clothing's own 12 clothing items work the same way, from
+`clothing_dyes/dyes.json` (`python tools/build_camos.py painter` after a change).
+
+**Your own colors and camo**: put a `SonjaArmorDyes.xml` in your mod's root folder; Never Enough Colors reads it from every mod.
+
+```xml
+<SonjaArmorDyes bundle="Resources/MyCamos.unity3d">
+	<Color name="Brick Red" value="0.45, 0.15, 0.10, 1.0" />
+	<Color name="Camo Woodland" value="0.41, 0.37, 0.25, 1.0" camo="camo_woodland" tile="0.62" />
+</SonjaArmorDyes>
+```
+
+`value` is the color, for a camo its average. `camo` (a seamless square texture in `bundle`, wrap mode Repeat) and `tile` (its size
+in meters on the body) are read by Visible Clothing: on its gear the pattern itself is drawn, laid over the piece from the front,
+side and top, so it runs on across seams. Armor from other mods shows the plain `value`. `tools/build_camos.py <folder>` builds such
+a bundle from a folder of PNGs.
+
+Use the colors of real cloth for a camo: the painter darkens every dye to 0.45 (`BRIGHT` in `VCDye.shader`), so that a color looks the same
+as on vanilla armor, and levels off highlights. The game's noon sun turns anything brighter than a medium gray white: look at new
+patterns in the noon sun and in the shade.
+
+**UI mods** that show a piece on a rig of their own, without a character: `VisibleClothing.GearDyes.ShowItem(rig, itemValue, false)` puts
+the item's dyes on it (call it after building the piece and after each new color; `ShowItem(null, null, false)` once the rig is gone).
 
 ### Two Tripo pieces, one item
 
@@ -472,7 +590,11 @@ If you build bundles yourself, Visible Clothing still works with them when you f
   - `_DetailMask` = RMOE, linear: **R** roughness, **G** metallic, **B** ambient occlusion, **A** emission.
   Model double-sided cloth with real back faces (the shader culls back faces), except `Cloth` meshes (drawn both sides).
 - **First person**: in the chest-slot mesh, set vertex color **r = 1** on vertices that must disappear in first
-  person (collar, shoulders); triangles with any such vertex are removed in first person.
+  person (collar, shoulders); triangles with any such vertex are removed in first person. Visible Clothing 1.11.1+ also leaves out everything
+  that isn't a sleeve there (corners with less than 40% of their weight on the arms), like the game's Raider outfit, and the bare torso under it:
+  the outfit moves with the arms, so a mod that lowers the gun would turn a plate carrier up into the view. It keeps the sleeves whole up to the
+  shoulder, also where they are marked near the neck: cut at those marks, one looked into the open sleeve (bow, axe). A marked spot that isn't joined
+  to the sleeve goes, and so do pieces marked `r` = 254 and jute marked near the neck.
 - **Hats**: one blend shape per head, named race + 2-digit variant in lower case (`asian01` ... `white04`), each
   moving the hat from your fitted shape (fitted on the White 04 head) by that head's offset from White 04. A shape
   named `white04` must exist (all zeros): it marks the mesh as a fitted hat.

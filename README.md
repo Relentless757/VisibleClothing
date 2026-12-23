@@ -11,11 +11,17 @@ armor piece is set to **Hidden** in the cosmetics menu.
 | Feet  | Socks                  | Socks                    | Socks                        |
 
 - Male and female versions; hats morph onto each of the 16 faces per sex.
-- Uses the game's own character shader; first-person collar clipping like vanilla; full gloves hide the hand.
+- Uses the game's own character shader; in first person an outfit shows its sleeves only, like the game's bulky outfits; full gloves hide the hand.
 - Pants go over vanilla boots (the game's short-shaft boot variant is used); T1 drawstrings use cloth physics.
 
 **Download:** see the Nexus Mods page (release zip). **Requirements:** EAC off (contains a DLL). In multiplayer,
 install on the server and every client.
+
+**Dyes (1.10.0):** with [LittleRedSonja's Never Enough Colors](https://www.nexusmods.com/7daystodie/mods/10240) installed, all 12
+clothing items can be dyed (shirt and pants separately), and so can armor from packs made for it. Clothing gets a **Modify** entry
+in its menu for that. Without that mod nothing changes. A dyed piece needs its own copy of its textures in video memory: an
+outfit's main texture takes about 21 MB at half texture quality and 85 MB at full (the largest outfits have two of them); on other
+players it's a quarter of that.
 
 ## Make your own visible clothing
 
@@ -37,6 +43,9 @@ See **[docs/MAKING_CLOTHING.md](docs/MAKING_CLOTHING.md)**:
   - `GearVariantMatrixSO.GetVariantOrEmpty`: asks for the shorter-shaft boot while our outfit is drawn.
   - `EModelBase.ClothSimInit` / `ClothSimOn`: vanilla turns cloth off by hiding its GameObject; for cloth pieces with
     our `VC_` materials (drawstrings, a helmet's drape) the object stays drawn and only the simulation stops (1.5.0).
+- `src/BiomeGear.cs`: outfits for the biome gear items, shown or hidden with a right-click on the slot; pieces that swing on the belt, and the front of a
+  long coat that lies on the thigh when the leg comes up (`GearSwingRig`).
+- `src/GearDyes.cs`: Never Enough Colors' dyes and camos, painted into a copy of the piece's texture (`unity/Assets/VCDye`).
 - `Mod/VisibleClothing/Config/items.xml`: SDCS data for the 12 clothing items (`Excludes=hands` on full gloves).
 
 ## Building from source

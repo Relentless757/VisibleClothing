@@ -2,3 +2,6 @@ Key,File,Type,UsedInMainMenu,NoTranslate,english
 buffVCStillHiddenName,buffs,Buff,,,Hidden
 buffVCStillHiddenDesc,buffs,Buff,,,"Crouched and holding still: no one can see or hear you. Move, look around, stand up, make a noise, hurt something, or get spotted, and you are back in sight."
 buffVCStillHiddenTooltip,buffs,Buff,,,Hidden
+vcGearShow,ui_display,Biome gear slot,,,{0} to show it
+vcGearHide,ui_display,Biome gear slot,,,{0} to hide it
+vcGearRightClick,ui_display,Biome gear slot,,,right-click

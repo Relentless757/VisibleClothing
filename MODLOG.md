@@ -789,3 +789,200 @@ User: "The Advanced Combat Helmet should be called \"Army Combat Helmet\" and th
 rebuild. Diff vs the 1.3.0 install: Localization.csv (2 names), ModInfo.xml + README.txt versions. Replay ALL OK.
 - 2026-12-20 21:26 DEPLOYED 1.3.1 to 3.5 (user: "Deploy"; Opus review DEPLOYABLE): 36 files md5-verified, install identical to
   the build. Backup of 1.3.0: 3.5\_backup_VisibleClothing_ElisksArmorPack\20261220_212613.
+
+## 2026-12-21: gas masks as helmet mods (VC 1.7.0, Gas Masks 0.1.0, Elisk's Armor Pack 1.4.0)
+
+User: "Put them in game. I'm not sure if this already exists in vanilla, but they will provide radiation
+resistance(military being best, Scavenger worst.)."
+- Vanilla has the stat (`ElementalDamageResist`, tag `radiation`) but it never works: `Equipment.CalcDamage` runs only for
+  `EnumDamageSource.External` (`DamageSource.AffectedByArmor`), and every radiation source is a buff (Internal by default,
+  BuffsFromXml). Vanilla's hidden `modRadiationReady` is perc_add on a base of 0: nothing. Fallout and storm take health with AddHealth (no
+  damage type at all).
+- `src/RadiationResist.cs`: prefix on `EntityPlayerLocal.DamageEntity` (internal radiation damage) and on
+  `MinEventActionAddHealth.Execute` (buffs named buffWasteland_* / *radiat*, or damage type radiation). Whole points with
+  a carried fraction: the built DLL's `Split` averages exactly 0.25 / 0.5 / 0.75 of 1-point hits over 4000 hits.
+- `src/HelmetMods.cs`: the game never draws installed mods. An item_modifier with an SDCS class is drawn from the
+  setupEquipment postfix with the game's own setupEquipmentSlot + Stitch, only with a helmet that has one of the mod's
+  installable tags, not in first person. `VisibleClothingMasked` drops a piece of the helmet under it (ghillie balaclava).
+- Tools: pack.json `modifier`, `rigid_bone`, `follow_face`, `under_mask`, `localization`; armor_set piece `tags`.
+  `face_shapes` (pack_unity.py): each point moves with the skin it covers, averaged wider the farther off the face it is;
+  at most 0.05 mm under its fitted clearance on all 32 heads (heads differ from White 04 by up to 30 mm).
+- `packs/GasMasks`: Military 75% (military loot, ProbT3 x 5%), Police 50% (police cars ProbT2 x 5%, traders modsTier2),
+  Scavenger 25% (random armor mods, traders modsTier1, workbench recipe). Defaults of mine, to tune.
+- `Config/buffs.xml`: fallout timer 3 -> 12 / 6 / 4 min; storm stage 1 30 s -> about 2 min / 1 min / 40 s; behind xpath() guards
+  (AtmosphericWeather removes the storm stages).
+- Checked: DLL references resolve on 3.2, 3.4, 3.5; replay on vanilla 3.5 (75 ops) and on the full 124-mod list (74, storm
+  patch skipped): all matched; loot groups defined before use; ghillie mask = bundle vertex order (0 partly hidden
+  triangles); renders of 3 masks x 6 helmets, plus other faces and the female fit; head_turn pose. The other sets'
+  bundles are byte-identical to 1.3.1.
+- Not testable offline: patches on SDCSUtils (Unity calls). Nothing tested in game yet.
+- Opus review: DEPLOYABLE WITH NOTES; checked against the game code and fixed: (1) the equip events also fire for the item
+  in the player's hand (`Hand.Equip` / `Unequip`), so a loose mask on the toolbelt set or cleared `.vcRadiationResist`:
+  both triggers now require `IsEquipped`; (2) deploy.py now refuses a pack whose pack.json or Config/ was edited after its
+  build; (3) the xpath() conditions end in `/@name` (the game logs the whole matched element); (4) README: why
+  modRadiationReady does nothing. (5) Save safety: item mods whose item is gone make the game misread the rest of that
+  inventory (`ItemValue` read / write treat ItemClassModifier differently), so masks must go before a rollback or
+  removal: in the READMEs.
+- 2026-12-21 16:43 DEPLOYED VC 1.7.0 + pack 1.4.0 to 3.5 (user: "Deploy"): 6 + 41 files md5-verified, installs identical to the
+  builds (DLL 262e15fb, gas mask bundle 3cfc3041). Backups: 3.5\_backup_VisibleClothing\20261221_164342 (1.6.1) and
+  3.5\_backup_VisibleClothing_ElisksArmorPack\20261221_164343 (1.3.1). Untested in game (t21).
+- 2026-12-21 (evening) User: "The masks work great." Asked for quality levels 1-6 (+4 points each, current values = quality 1)
+  and no fallout timer slowdown (the storm patch went too: my extension of it, told to the user). GasMasks 0.2.0 / Elisk's Armor Pack 1.5.0 built, NOT deployed: radiation_resist is
+  now a list of six percentages (make_mod.py: tiered passive + display value, ShowQuality, QualityMin 1 so masks from
+  1.4.0 load as quality 1); Config/buffs.xml and the cvar .vcRadiationResist removed. DLL rebuilt, byte-identical to 1.7.0
+  as deployed (only a comment changed). XML replay on 3.5: 73 ops, nothing unmatched, vanilla and the full mod list.
+  Opus 5.6 review: DEPLOYABLE WITH NOTES, no functional defect (values and Split run in the game's own Mono; saves read
+  cleanly both ways). Wording fixed. To tell the user: without the storm patch, a storm blocks max health and stamina in full.
+- 2026-12-21 (evening) Biome gear models (a user request): the user picked "All four A"; turnarounds from clay body views
+  (Custom Armor Sets\Tripo References\BiomeGear).
+- 2026-12-21 18:59 DEPLOYED Elisk's Armor Pack 1.5.0 to 3.5 (user: "Deploy"): 41 files md5-verified, install identical to the
+  reviewed build. Base Visible Clothing 1.7.0 unchanged. Backup of 1.4.0: 3.5\_backup_VisibleClothing_ElisksArmorPack\20261221_185959.
+  Untested in game (t22). The user was told that a storm blocks max health and stamina in full again; no answer on that yet.
+- 2026-12-21 (night) Biome gear: the user now wants me to make the models, with physics on everything that should move,
+  Radiation Gear first. Model in Custom Armor Sets\BiomeGear Radiation (RadiationGear.blend, README with how to edit and
+  the script order). Suit from Tripo H3.5 (75 credits), cut up in Blender; canisters and meter modeled there. Male body
+  only, not rigged, not in any mod. Next, after the user's look: female fit, rigging, one shared cloth child for skirt +
+  cape, swing bones for the canisters and the meter, the eye toggle.
+- 2026-12-21 (late night) User: "Put it in game." Radiation Gear built as its own add-on `packs/BiomeGear`
+  (VisibleClothing_BiomeGear 0.1.0) + Visible Clothing 1.8.0 (src/BiomeGear.cs). NOT deployed.
+  - Toggle: right-click the gear slot; metadata `vcGearShown` on the worn item (saved + sent to others by the game, no equip
+    events, so hazard timers stay). Prefix reads every other gear and, with one shown, armor + clothing slots as empty;
+    vanilla draws the body (SDCS on the item), the DLL draws head / hands / feet from the `VisibleClothingGear` class.
+  - Eye: UISprite added to vanilla's XUiC_EquipmentStack from code, so no UI mod needs a patch.
+  - Physics: skirt + cape = one Unity Cloth (max 11 cm, chest capsule left out); filters and meter = GearSwingRig on `VCS<angle>_` bones.
+  - Tools: `bone:` pins, `seams`, cloth `sheet`, `swing`, per-item `single_sided`, `fixed_shape`, `gears`, gear_motion.py.
+  - Gloves: fingers moved up to 23 mm onto the game's finger bones; female fit from the body difference.
+  - Checked: DLL 554 references resolve on 3.2-3.5 and compiles to the same bytes against each; seams closed (295 shared
+    points per sex); run / turn / crouch / jump and fist / wrist / arms up / head turn renders, both sexes; xpath hits 1 item.
+  - Opus 5.6 review, checked and fixed: (1) 3.5's Nomad cloth no longer uses Game/CharacterCloth, so cloth sheets were drawn
+    from one side only (also the RIOT nape drape and the T1 drawstrings in 1.6.0-1.7.0 on 3.5): Convert now turns culling off
+    for every Cloth; (2) without the 1.8.0 DLL the pack would hide the whole character under a coat: gears behind
+    `mod_version('VisibleClothing') >= version(1,8,0)`; (3) swing drag was on the world velocity, so the filters were pinned
+    at 40 degrees at a run: now relative to the belt + a little air drag; (4) controller: "take half" button toggles;
+    (5) seams_sheets excuses only small pieces.
+    Re-review: fit to install in the 3.5 test game; its two last points fixed after it (not re-reviewed): the controller's
+    Inspect button also counts as a right click (ignored now), and the swing spring is measured from the belt's previous spot
+    (the meter leaned at its limit at a run).
+- 2026-12-21 A user reported that the "noise connectors" can't go on boots or gloves (which ones wasn't said). Vanilla: both
+  Muffled Connectors mods have blocked_tags noMods,lightArmor,assassin. In Elisk's Armor Pack that blocks the shared Army
+  Combat Gloves and Boots (light) while the Medium / Heavy outfit and the helmets take them. Not a bug; nothing changed.
+- 2026-12-21 22:09 DEPLOYED Visible Clothing 1.8.0 + VisibleClothing_BiomeGear 0.1.0 to 3.5 (user: "Deploy"): 8 + 4 files md5-verified,
+  installs identical to the builds (DLL aca1f711, bundle 52eed814). Backup of 1.7.0: 3.5\_backup_VisibleClothing\20261221_220906.
+  To undo: remove VisibleClothing_BiomeGear and put the backup back. Untested in game (t23). Not committed.
+- 2026-12-21 (night) User tested 1.8.0 / 0.1.0: "Other than that it's great!", worn backpack doesn't sink in. Three points, all fixed in
+  Visible Clothing 1.8.1 + BiomeGear 0.1.1 (NOT deployed yet):
+  - "the cape shifts forward when crouched" in first person: FPV Legs draws the third-person body and straightens its spine in
+    OnPreCull; Unity's cloth keeps the crouch animation's bent spine, so the cape floats before the camera (reproduced offline).
+    GearFirstPerson hides capes and the shoulders of the local player's third-person gear while in first person.
+  - "a physics enabled cape, and a static cape underneath": the suit's own cape was still in the coat. split.py now replaces it.
+  - "gloves look a little low quality": Tripo painted reflections into the color and marked leather as metal. Own 4096 texture
+    (glove_tex.py), 7.6k -> 13.1k triangles.
+  - Model side: the user didn't know the suit was a Tripo base (they expected Blender, like the gas masks). Say so up front.
+  - Opus 5.6 review: OK to install 1.8.1 + 0.1.1 in 3.5, only low findings; its two one-line fixes are in (a cape switched on again by
+    the game while in first person; a long cape counts as one by its top edge). Not deployed yet.
+- 2026-12-22 (night) Smoke Gear. The user chose "Blender from scratch" for the remaining gears (no Tripo), then "Put it in game".
+  - Model: `Custom Armor Sets\BiomeGear Smoke\` (README there). Pack BiomeGear 0.2.0, Visible Clothing 1.9.0 (1.8.1's fixes included; 1.8.1
+    and 0.1.1 were never installed on their own). DEPLOYED to 3.5 2026-12-22 01:20 (user: "Deploy"), md5-verified, installs identical to
+    the builds: DLL 6b76ec64, bundle cb626cf6. Backups: 3.5\_backup_VisibleClothing\20261222_011959 (1.8.0),
+    3.5\_backup_VisibleClothing_BiomeGear\20261222_012000 (0.1.0). Untested in game, not committed.
+  - The face shows through the visor: the gear's Excludes leaves out `head`; the head piece has `follow_face` for the 16 faces.
+  - biomeWeatherItem2-4 extend biomeWeatherItem1: `param1="SDCS,VisibleClothingGear"` on their Extends keeps them from inheriting it
+    (DynamicProperties.CopyFrom skips excluded classes).
+  - GearHidesAttached: RE Inventory's worn pack ("tempPrefab_gridBackpack...", an object under the player, not equipment) isn't
+    drawn while a gear with `hides_attached` shows (Renderer.forceRenderingOff). Equipment slot 12 (Backpack, 3.3+) reads as empty then.
+  - Tools: vertex groups `stiff:` and `Swing`, items `first_person: false` and `glass_as_painted`, gear_motion draws the face, checks for
+    skin (BG_LEAKS) and other faces (BG_FACE). It found a strip of neck between collar and coat at a run: the hood got a bib.
+  - Opus 5.6 review: no crash, leak or save risk. Fixed after it: torn mask rubber at the temple on 14 of 16 male faces and all female
+    ones (`"follow_face": "smooth"`: a push out of the skin takes its surroundings along; the old rule stays for the gas masks); harness
+    leftovers with FPV Legs (vertex color r = 254 marks pieces that go entirely, GearFirstPerson.Whole); an empty submesh when a whole
+    piece is glass; the pack readme's Visible Clothing version.
+- 2026-12-22 (night to morning) User: "Done most of the tests. The radiation cape clips into the upperback, most noticeable while moving." + texture their Snow Gear
+  model, start the Desert Gear, "look into adding LittleRedSonja_NeverEnough support for the armor pack (and possibly clothing as well?)", camos as colors.
+  Built: Visible Clothing 1.10.0, Elisk's Armor Pack 1.6.0, BiomeGear 0.2.1 (deployed, see the end of this entry), nothing committed.
+  - Cape: Unity's cloth goes past its limits (45 mm allowed, up to 84 mm measured; the backstop is soft too), gear_motion.py's own solver doesn't. Everything under
+    the cape sits up to 22 mm deeper now (fit_gear.py `sink`), cloth `solver` 240 and `inertia` [0.2, 0.5] (new options). Seen from behind in a sprint in the game:
+    97.6 -> 1.8 cm2 of plate through the cape, female 1 cm2. New tool: tools/cloth_probe.py (the built prefab in Unity).
+  - Dyes: src/GearDyes.cs. Never Enough Colors keeps color names on the item; its colors are painted into a copy of the albedo by zones (tools/dye_maps.py) and set
+    on the drawn part's own material. Never Enough's DLL was not decompiled: only its XML, type and method names. Off without that mod.
+    15 camos (packs/Camos), laid over the piece by rest position in the front, side and top directions.
+  - First attempt replaced the material: wrong, vanilla copies materials per part and destroys them with it. And every outfit's part is called "bodyVC", so the camo
+    of every outfit after the first was drawn with the wrong mesh (= not at all). Both found in the running game.
+  - Clothing: shirt and pants separately, patches, logos and buttons stay; "Modify" entry added because clothing has no mod slots. The 305 MB clothing bundle is
+    unchanged, its dye maps are in Resources/vc_dye.unity3d (4 MB).
+  - Checked in a scratch copy of 3.4 with its own Mods and saves (_work/ingame_test): all sets, both sexes, first person (also with FPV Legs), character window, Never
+    Enough's own panel incl. clear and cosmetics, save and reload, lost render textures, 24 outfit changes, without Never Enough. Not checked: multiplayer, 3.5 itself.
+  - Snow Gear textured, Desert Gear modeled (Custom Armor Sets\BiomeGear Snow, \BiomeGear Desert): neither is in the game yet.
+  - Opus 5.6 review: no blocker for 3.5. Fixed after it: (1) `XUiC_ItemStack.StackLocationTypes` got a new first value in V3.3, so a DLL built against 3.5 compared the
+    wrong numbers on 3.2 (Modify on loot instead of on the backpack; no reference check sees this): read by name now, like `ItemStack.itemValue` (field in 3.2, property
+    from 3.3 on); (2) no Modify entry at traders; (3) an item worn as its own cosmetic ignored its dyes, because Never Enough writes the cosmetic names then: DrawnArmor now
+    says where the model comes from; (4) one failed hook no longer stops the others; (5) spare painted textures are limited to 48 MB; (6) deploy.py also compares the
+    painter bundle with clothing_dyes. Re-review: all of it holds, fit to install in 3.5. After it only ShowItem(null, null, false) was added, its own suggestion.
+  - Also tested in the scratch copy together with the user's AshfallUI 1.3.0, RE Inventory 2.6.0, Vanity Vault, LittleRedSonja's armor pack 03, TacticalSmartWatch, CustomFPVFov, Gears,
+    Quartz and Torch: no errors; dyes work in AshfallUI's Modify window (character view), on worn pieces and on clothing. LittleRedSonja's own armor shows a camo as its average color.
+  - Brightness (found in the first-person view in the sun, after the reviews): a dye was about twice as bright as the same color on vanilla and LittleRedSonja's armor
+    (khaki 0.43 against 0.21, green 0.21 against 0.12, measured on the character's back at noon), so light camos washed out and white had no folds. The painter now
+    multiplies dyes by 0.45 and levels highlights off below 0.6: within 9 to 17 percent of vanilla armor now. Camo Night and Camo Blood Moon got brighter colors
+    to make up for it. Lesson: judge colors in the noon sun, next to vanilla armor, not only in evening light.
+  - AshfallUI's rotating single piece (the other view in that window) stays undyed: its own rig has no character, and it only redraws when the item changes. New public
+    GearDyes.ShowItem(rig, item, cosmetic) for that, proved with a forced redraw. The two changes in AshfallUI are its session's job (handover in Port33\research\handover).
+  - 2026-12-22 09:47 DEPLOYED Visible Clothing 1.10.0 + Elisk's Armor Pack 1.6.0 + BiomeGear 0.2.1 to 3.5 (user: "Deploy"): 9 + 43 + 4 files md5-verified, installs identical to the
+    builds (DLL ea50ab8c, painter 08ee3c7f, camos 8e8be3b1, biome gear bundle 3041bff7). Backups in 3.5: _backup_VisibleClothing\20261222_094707 (1.9.0),
+    _backup_VisibleClothing_ElisksArmorPack\20261222_094708 (1.5.0), _backup_VisibleClothing_BiomeGear\20261222_094709 (0.2.0). The brightness change came after the
+    re-review and was checked in the game only. To be tested by the user (t26). Not committed.
+- 2026-12-22 (afternoon) User: "Put both in" (Desert and Snow Gear). Built: Visible Clothing 1.11.0 + BiomeGear 0.3.0 (deployed, see the end of this entry), nothing committed.
+  - Snow Gear (the user's one-piece model) is cut up by script (packs/BiomeGear/scripts/snow): minimum cuts along the model's creases, the trousers' hidden top is built,
+    fingers go on the game's hand bones, gloves get a texture of their own. Its coat opens along the edge of the button strip now, with a 28 mm strip under it.
+  - Every coat with loose fronts crumpled in a crouch, the installed Smoke Gear too: skinned to the thigh, a front is squeezed between belt and raised leg. New: a hinge
+    bone per side at the belt (`VCP...`, panel_bones, GearSwingRig.Lift) that turns up just as far as the thigh needs; pockets, buttons and clasps ride on the cloth under
+    them (`on:<Item>`), strap ends hang from the hinge. Measured on the game's own animations, recorded in the running game (tools/cloth_probe.py, BG_MOTION).
+  - Unity pushes a cloth's pinned points off the capsules too, so the coat left its pockets behind: the thigh capsules are out for these coats, and the hidden top of
+    the trousers is up to 42 mm slimmer (panels.py `slim`), or raised thighs would come through.
+  - The hinge goes to the side with the leg only from 11 degrees on (22: all the way), or a closed coat parts on someone who just stands. The first version of that rule
+    looked only at how far the leg is ahead: a leg out to the side came through the hem. The angle in all directions counts now, and nothing jumps when a leg swings
+    from back to front (checked 1 degree at a time, 70 degrees back to 110 ahead, 45 to either side).
+  - Checked in a scratch copy of 3.4: the hinges in the game are identical to tools/gear_motion.py's (0.00 mm, 0.00 degrees, 760-780 frames per coat), also after a re-equip while
+    crouched; all four gears standing, crouched, sprinting; character window; nine hairstyles under the Desert hat; no errors in the log. First person (with FPV Legs) and
+    the female body crouched and sprinting were looked at before the last change of the hinge's rule, afterwards only simulated. Not checked: multiplayer, 3.5 itself.
+  - Opus 5.6 review: fit for 3.5, no crash, leak or save risk. Fixed after it: (1) in the character window the Desert coat's front sank into the thigh, because the hinges were
+    left out of that preview: they run there now, and beyond 40 m too (the swinging pieces still don't); (2) deploy.py lets a pack with hinges in only with VC 1.11.0. Its re-check found that Stitch gets
+    isFPV = true for that preview too when the window is opened from first person: the condition is `isUI || !isFPV`. Seen fixed from both views. A worn RE Inventory
+    backpack sits on both new coats. The full build (vcpack.sh) and snow/run.sh give the tested files again: DLL ea3733e5, bundle cdc9cad9.
+  - 2026-12-22 13:38 DEPLOYED Visible Clothing 1.11.0 + BiomeGear 0.3.0 to 3.5 (user: "Deploy"): 9 + 4 files md5-verified, installs identical to the builds. Backups in 3.5:
+    _backup_VisibleClothing\20261222_133816 (1.10.0), _backup_VisibleClothing_BiomeGear\20261222_133817 (0.2.1). To be tested by the user (t27). Not committed.
+- 2026-12-22 (afternoon) User, testing in 3.5 (four screenshots): "Burnt Forest Gear- Third person has 2 floating straps in front by the waist, in first person there's 2 floating
+  pieces." and "When a gun is lowered with the Heft mod installed, the camera positions odd with the army combat outfits and the plate carriers take up a portion of the screen."
+  Built: Visible Clothing 1.11.1 + BiomeGear 0.3.1.
+  - Straps: the belt's two loose ends began 9 mm below the belt and 3 cm in front of it (since 0.2.0), and since 0.3.0 they moved off with the coat's hinge as a whole: up to
+    85 mm in a crouch, 57 mm at a run. Rebuilt (packs/BiomeGear/scripts/straps.py): out from behind the belt, over the pocket. The DLL keeps the top end on its ring and turns
+    the strap to where it lies on the lifted front (GearSwingRig.Place). My pictures before 0.3.0 were taken from too far away to see it.
+  - The two pieces in first person (FPV Legs): the plastic tips of the two HARNESS straps (SmokeGearTail1/2), since 0.2.0. The strap reaches above 1.2 m and is left out, its tip is
+    a separate part below that and stayed. pack_unity.whole_pieces takes a swinging piece as one now. New check for this kind of fault: packs/BiomeGear/scripts/fp_check.py
+    (found exactly these two on both bodies, nothing on the other gears).
+  - The belt ends sank into the coat in the first test in the game: "out" of their swing was sideways from the body's middle, so their weight slid them 15 degrees along the
+    coat and into it. Now it is square to the strap's own face (from_fitting_blend.swing_bone, pieces on a Panel only).
+  - First person: only the sleeves of an outfit show now, and of the bare body under it only the arms (FirstPersonSleeves), as the game does for its Raider and Lumberjack
+    outfits. An outfit moves with the arms there, and Heft's "low ready" turns them down with the gun: the chest comes up. Reproduced in 3.5 with the user's own Heft settings
+    (weapon view 65 degrees) and an SMG; the bare chest does the same without any outfit. Whole sleeves instead of the old cut round the neck: with that wide view one looked into
+    the open sleeve with a bow or an axe, in 1.11.0 too. A spot marked near the neck stays if the cut outfit still joins it to an unmarked part of the sleeve; V3.5's shader
+    leaves out marked pixels by itself, so the copy gets no marks. The rule (40% arm weight, 50% for marked spots) was picked from 31 recorded weapon poses drawn offline over
+    all outfits, both bodies (scratch: fpbundle.py), against 1.11.0: visible cut edges 7,245 -> 305 pixels (own outfits), 9,380 -> 1,113 and
+    4,474 -> 502 (two private add-ons); torso in view 1.25% of the screen on average at worst -> 0.
+  - The review (Opus 5.6, three rounds) found: jute left behind without the suit, a bare chest under outfits without a skin mask, a strap one frame late when out of sight, the
+    shader's own cut in 3.5, shoulder pieces of a private add-on coming back. All fixed.
+  - Tested in a private copy of 3.5 (KFLib, EFTX core guns, TacticalSmartWatch, Heft with the user's settings, FPV Legs, Torch, RE Inventory, AshfallUI, a private armor add-on): SMG lowered with
+    eleven outfits and six EFTX guns lowered with the Heavy carrier: no torso, no carrier; axe with eight outfits, bow with seven (Army Combat with the bow only drawn offline): sleeves closed; Smoke Gear standing, crouched, sprinting:
+    straps on the coat, their tops 0.00 mm off the belt; first person looking down: no floating pieces; clothes changed in first person seven times: no errors, the full body is back
+    after undressing. Left as it is: with outfits that don't trim the skin a sliver of bare shoulder shows at the bottom edge for a moment of an axe swing.
+    Not tested: multiplayer, the female body in the running game (drawn offline only).
+  - Test trap: `BodyAnimator` keeps the mesh of the item in hand when the first-person arms are built; overwriting that toolbelt slot from a script gives null references every
+    frame. Not a mod fault, none in the user's logs.
+  - DEPLOYED to 3.5 on 2026-12-22 17:20 (user: "Deploy"): Visible Clothing 1.11.1 (9 files, DLL df09b9fe) + Biome Gear 0.3.1 (4 files, bundle 5f5529dc), installs identical to the
+    builds. Backups in 3.5: `_backup_VisibleClothing/20261222_172000` (1.11.0), `_backup_VisibleClothing_BiomeGear/20261222_172001` (0.3.0). To test: task t28. Not committed.
+
+## 2026-12-22 (evening) Camos from real cloth: Camos 1.1.0, Armor Pack 1.6.1
+
+- User: "for the camo paints that resemble real life camos, can you find images online and replace them? Or use Runway to generate them." (with a picture of the Army's digital camo)
+- Woodland, Desert, Digital Desert, Digital Woodland from public domain U.S. military swatches (Wikimedia Commons); Digital Urban from the user's picture; Tiger Stripe, Desert Pebble,
+  Urban, Snow generated with Runway. Multi-Terrain stays our own (MultiCam belongs to a company). `packs/Camos/from_swatch.py`, sources in `packs/Camos/README.md`.
+- Names unchanged (saved on dyed items). Opus 5.6 review: OK. Seen on the Military set in the private 3.5 copy, all nine. Before a public release: replace the user's photo, origin unknown.
+- DEPLOYED to 3.5 on 2026-12-22 19:53 (user: "Yes deploy."): Armor Pack 1.6.1, 43 files, identical to the build. Backup of 1.6.0: `_backup_VisibleClothing_ElisksArmorPack/20261222_195348`. To test: t29. Not committed.

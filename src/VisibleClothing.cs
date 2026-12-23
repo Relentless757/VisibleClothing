@@ -15,6 +15,7 @@ namespace VisibleClothing
             {
                 new Harmony("elisk.visibleclothing").PatchAll(Assembly.GetExecutingAssembly());
                 Log.Out("[VisibleClothing] patched SDCSUtils.setupEquipment / Stitch");
+                GearDyes.Init(_modInstance);
             }
             catch (Exception e)
             {
@@ -83,7 +84,7 @@ namespace VisibleClothing
     public static class SetupEquipmentPatch
     {
         // armor slot k (Head, Chest, Hands, Feet) pairs with clothing slot k + ClothingOffset
-        const int ClothingOffset = (int)EquipmentSlots.ClothingHead;
+        public const int ClothingOffset = (int)EquipmentSlots.ClothingHead;
         const int Pairs = 4;
 
         /// <summary>True while setupEquipment builds a character whose Visible Clothing outfit is drawn.</summary>
@@ -112,35 +113,56 @@ namespace VisibleClothing
 
         static bool HasModel(Equipment eq, int slot) => eq.GetSlotItem(slot)?.ItemClass?.SDCSData != null;
 
-        static bool ArmorDrawn(Equipment eq, int k, bool ignoreDlc, bool useTempCosmetics)
+        /// <summary>The item setupEquipment draws in armor slot k: the armor, the cosmetic worn over it, or null.</summary>
+        public static ItemClass DrawnArmor(Equipment eq, int k, bool ignoreDlc, bool useTempCosmetics) =>
+            DrawnArmor(eq, k, ignoreDlc, useTempCosmetics, out _);
+
+        /// <param name="asCosmetic">The model comes from the cosmetic slot (it can be the worn item's own).</param>
+        public static ItemClass DrawnArmor(Equipment eq, int k, bool ignoreDlc, bool useTempCosmetics, out bool asCosmetic)
         {
             // mirrors the slot test in SDCSUtils.setupEquipment
+            asCosmetic = false;
             ItemClass cosmetic = eq.GetCosmeticSlot(k, useTempCosmetics);
             if (cosmetic == ItemClass.MissingItem)
-                return false; // "Hidden"
+                return null; // "Hidden"
             bool armor = HasModel(eq, k);
-            bool cos = cosmetic != null && (useTempCosmetics || (armor && (ignoreDlc || eq.HasCosmeticUnlocked(cosmetic).isUnlocked)));
-            return armor || cos;
+            bool cos = asCosmetic = cosmetic != null && (useTempCosmetics || (armor && (ignoreDlc || eq.HasCosmeticUnlocked(cosmetic).isUnlocked)));
+            return cos ? cosmetic : armor ? eq.GetSlotItem(k).ItemClass : null;
         }
+
+        static bool ArmorDrawn(Equipment eq, int k, bool ignoreDlc, bool useTempCosmetics) =>
+            DrawnArmor(eq, k, ignoreDlc, useTempCosmetics) != null;
 
         static void Prefix(EntityAlive entity, bool _ignoreDlcEntitlements, bool useTempCosmetics)
         {
             Suppressed = 0;
             SuppressedEq = null;
             SkinCover.Drawn.Clear();
+            HelmetMods.Clear();
+            BiomeGear.Current = null;
             try
             {
                 Equipment eq = entity?.equipment;
                 if (eq == null || eq.GetSlotCount() < ClothingOffset + Pairs)
                     return;
+                int gear = BiomeGear.Suppress(eq, useTempCosmetics);
+                if (BiomeGear.Current != null)
+                {
+                    // biome gear shown: it covers the whole character, armor and clothing aren't drawn
+                    OutfitDrawn = false;
+                    SuppressedEq = eq;
+                    Suppressed = gear;
+                    return;
+                }
                 int chest = (int)EquipmentSlots.Chest;
                 OutfitDrawn = HasModel(eq, ClothingOffset + chest) && !ArmorDrawn(eq, chest, _ignoreDlcEntitlements, useTempCosmetics);
-                int mask = 0;
+                int mask = gear;
                 for (int k = 0; k < Pairs; k++)
                     if (HasModel(eq, ClothingOffset + k) && ArmorDrawn(eq, k, _ignoreDlcEntitlements, useTempCosmetics))
                         mask |= 1 << (ClothingOffset + k);
                 SuppressedEq = eq;
                 Suppressed = mask;
+                HelmetMods.Find(eq, DrawnArmor(eq, (int)EquipmentSlots.Head, _ignoreDlcEntitlements, useTempCosmetics));
             }
             catch (Exception e)
             {
@@ -148,8 +170,34 @@ namespace VisibleClothing
             }
         }
 
-        static void Postfix(GameObject _rig, EntityAlive entity)
+        static void Postfix(GameObject _rig, SDCSUtils.TransformCatalog _boneCatalog, string[] ignoredParts, EntityAlive entity,
+            bool isUI, bool _ignoreDlcEntitlements, bool useTempCosmetics)
         {
+            try
+            {
+                HelmetMods.Draw(_rig, _boneCatalog, ignoredParts, entity, isUI, _ignoreDlcEntitlements);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] drawing the helmet mod failed: " + (e.InnerException ?? e).Message);
+            }
+            try
+            {
+                BiomeGear.Draw(_rig, _boneCatalog, ignoredParts, entity, isUI, _ignoreDlcEntitlements);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] drawing biome gear failed: " + (e.InnerException ?? e).Message);
+            }
+            try
+            {
+                if (BiomeGear.Current == null)
+                    GearDyes.Apply(_rig, entity, _ignoreDlcEntitlements, useTempCosmetics);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] dyes failed: " + (e.InnerException ?? e).Message);
+            }
             try
             {
                 ApplyHairMask(entity);
@@ -192,6 +240,8 @@ namespace VisibleClothing
             OutfitDrawn = false;
             Suppressed = 0;
             SuppressedEq = null;
+            HelmetMods.Clear();
+            BiomeGear.Current = null;
             return __exception;
         }
     }
@@ -210,10 +260,37 @@ namespace VisibleClothing
         public const string PropertyClass = "VisibleClothingSkin";
         static readonly string[] Parts = { "body", "hands", "feet" };
 
-        sealed class Mask
+        public sealed class Mask
         {
             public int N;
             public byte[] Bits;
+        }
+
+        /// <summary>"&lt;vertex count&gt;:&lt;base64 bitmask&gt;" -> mask, or null (logged) if it isn't one.</summary>
+        public static Mask Parse(string v, string item, string cls, string key)
+        {
+            int colon = v != null ? v.IndexOf(':') : -1;
+            if (colon <= 0 || !int.TryParse(v.Substring(0, colon), out int n) || n <= 0)
+            {
+                Log.Warning($"[VisibleClothing] {item}: {cls} {key} is not \"<count>:<base64>\"");
+                return null;
+            }
+            byte[] bits;
+            try
+            {
+                bits = System.Convert.FromBase64String(v.Substring(colon + 1));
+            }
+            catch (FormatException)
+            {
+                Log.Warning($"[VisibleClothing] {item}: {cls} {key} has a bad bitmask");
+                return null;
+            }
+            if (bits.Length < (n + 7) / 8)
+            {
+                Log.Warning($"[VisibleClothing] {item}: {cls} {key} is shorter than {n} vertices");
+                return null;
+            }
+            return new Mask { N = n, Bits = bits };
         }
 
         static ItemClass[] indexedList;
@@ -243,29 +320,9 @@ namespace VisibleClothing
                 var byKey = new Dictionary<string, Mask>(StringComparer.OrdinalIgnoreCase);
                 foreach (KeyValuePair<string, string> kv in dp.Values)
                 {
-                    string v = kv.Value;
-                    int colon = v != null ? v.IndexOf(':') : -1;
-                    if (colon <= 0 || !int.TryParse(v.Substring(0, colon), out int n) || n <= 0)
-                    {
-                        Log.Warning($"[VisibleClothing] {ic.GetItemName()}: {PropertyClass} {kv.Key} is not \"<count>:<base64>\"");
-                        continue;
-                    }
-                    byte[] bits;
-                    try
-                    {
-                        bits = System.Convert.FromBase64String(v.Substring(colon + 1));
-                    }
-                    catch (FormatException)
-                    {
-                        Log.Warning($"[VisibleClothing] {ic.GetItemName()}: {PropertyClass} {kv.Key} has a bad bitmask");
-                        continue;
-                    }
-                    if (bits.Length < (n + 7) / 8)
-                    {
-                        Log.Warning($"[VisibleClothing] {ic.GetItemName()}: {PropertyClass} {kv.Key} is shorter than {n} vertices");
-                        continue;
-                    }
-                    byKey[kv.Key] = new Mask { N = n, Bits = bits };
+                    Mask m = Parse(kv.Value, ic.GetItemName(), PropertyClass, kv.Key);
+                    if (m != null)
+                        byKey[kv.Key] = m;
                 }
                 if (byKey.Count > 0)
                     masks[ic.SDCSData] = byKey;
@@ -323,17 +380,18 @@ namespace VisibleClothing
             }
         }
 
-        static void Trim(SkinnedMeshRenderer smr, Mask mask, string what)
+        /// <summary>Gives the renderer a copy of its mesh without the triangles whose vertices are all in the mask.</summary>
+        public static void Trim(SkinnedMeshRenderer smr, Mask mask, string what)
         {
             Mesh src = smr.sharedMesh;
             if (src == null)
                 return;
             if (src.vertexCount != mask.N || !src.isReadable)
             {
-                // another mod replaced the base body, or the game's body mesh changed: leave the skin alone
+                // another mod replaced the base body, or the game's body mesh changed: leave it alone
                 if (warned.Add(what + src.vertexCount))
                     Log.Warning($"[VisibleClothing] {what} mesh has {src.vertexCount} vertices (readable: {src.isReadable}), "
-                                + $"skin masks are for {mask.N}; skin under clothing stays");
+                                + $"its mask is for {mask.N}; the covered part stays");
                 return;
             }
             byte[] b = mask.Bits;
@@ -390,7 +448,10 @@ namespace VisibleClothing
         static void Postfix(SDCSUtils.SlotData wornItem, Transform __result)
         {
             if (__result != null && wornItem != null)
+            {
                 SkinCover.Drawn.Add(wornItem);
+                HelmetMods.SlotLoaded(wornItem, __result);
+            }
         }
     }
 
@@ -459,12 +520,13 @@ namespace VisibleClothing
                 {
                     Material m = mats[i];
                     bool jute = m != null && m.name.StartsWith("VCJute_");
+                    bool sheet = r.GetComponent<Cloth>() != null;
                     if (m == null || !(jute || m.name.StartsWith("VC_")))
                         continue;
                     if (!converted.TryGetValue(m, out Material g))
                     {
                         Resolve();
-                        Material tmpl = !jute && r.GetComponent<Cloth>() != null && cloth != null ? cloth : character;
+                        Material tmpl = !jute && sheet && cloth != null ? cloth : character;
                         if (tmpl == null)
                             return;
                         g = new Material(tmpl) { name = m.name };
@@ -472,7 +534,9 @@ namespace VisibleClothing
                         g.SetTexture("_Normal", m.GetTexture("_BumpMap"));   // none on jute: the shader's flat "bump"
                         g.SetTexture("_RMOE", m.GetTexture("_DetailMask"));
                         if (g.HasProperty("_Cull"))
-                            g.SetFloat("_Cull", jute ? 0f : 2f);   // garments are built double-sided where needed
+                            g.SetFloat("_Cull", jute || sheet ? 0f : 2f);   // garments are built double-sided where
+                        // needed; cloth is a single sheet. Up to 3.4 the template's cloth shader (Game/CharacterCloth)
+                        // draws both sides by itself; 3.5's Nomad cloth uses Game/Character with culling off, as here
                         if (g.HasProperty("_EmissiveColor"))
                             g.SetColor("_EmissiveColor", Color.black);
                         if (jute)
@@ -491,6 +555,7 @@ namespace VisibleClothing
                         }
                         converted[m] = g;
                         converted[g] = g;
+                        GearDyes.Register(g, m);
                     }
                     if (g != m)
                     {
@@ -501,6 +566,7 @@ namespace VisibleClothing
                 if (changed)
                     r.sharedMaterials = mats;
             }
+            GearDyes.RememberMeshes(part);
         }
     }
 
@@ -645,8 +711,26 @@ namespace VisibleClothing
             }
         }
 
-        static void Postfix(GameObject __result, bool isFPV, bool isUI, bool isGear)
+        static void Postfix(GameObject sourceObj, GameObject parentObj, SDCSUtils.TransformCatalog boneCatalog, GameObject __result, EModelSDCS emodel,
+            bool isFPV, bool isUI, bool isGear)
         {
+            try
+            {
+                GearDyes.Mark(sourceObj, __result);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] marking a part for dyes failed: " + e.Message);
+            }
+            try
+            {
+                if (isGear)
+                    HelmetMods.Stitched(sourceObj, __result);   // before the head fit: it may swap in a trimmed mesh
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] trimming a helmet under its mod failed: " + e.Message);
+            }
             try
             {
                 if (isGear)
@@ -658,12 +742,43 @@ namespace VisibleClothing
             }
             try
             {
-                if (isGear && !isFPV && !isUI)   // not the inventory's character preview
-                    JuteSprings.Attach(__result);
+                if (isGear && (isUI || !isFPV))  // the inventory's character preview counts as first person if the player is in first person
+                {
+                    if (!isUI)                   // nothing swings in that preview, but a coat lies on the legs there too
+                        JuteSprings.Attach(__result);
+                    GearSwings.Attach(__result, isUI);
+                }
             }
             catch (Exception e)
             {
                 Log.Warning("[VisibleClothing] jute springs failed: " + e.Message);
+            }
+            try
+            {
+                if (isGear)
+                    BiomeGear.FilterColliders(__result);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] cloth colliders failed: " + e.Message);
+            }
+            try
+            {
+                if (isGear && !isFPV && !isUI && BiomeGear.Current != null)
+                    GearFirstPerson.Attach(__result, emodel?.entity as EntityPlayerLocal);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] first-person view of the third-person gear failed: " + e.Message);
+            }
+            try
+            {
+                if (isGear && !isFPV && !isUI && BiomeGear.Current != null)
+                    GearHidesAttached.Attach(__result, emodel?.entity);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] hiding a worn backpack under biome gear failed: " + e.Message);
             }
             try
             {
@@ -672,11 +787,188 @@ namespace VisibleClothing
                 foreach (var smr in __result.GetComponentsInChildren<SkinnedMeshRenderer>(true))
                     if (!smr.sharedMaterials.Any(m => m != null && m.HasProperty("_ClipFPV")))
                         SDCSUtils.RemoveFPViewObstructingGearPolygons(smr);
+                FirstPersonSleeves.Cut(__result, sourceObj, parentObj.transform, boneCatalog);
             }
             catch (Exception e)
             {
                 Log.Warning("[VisibleClothing] first-person clip failed: " + e.Message);
             }
+        }
+    }
+
+    /// <summary>
+    /// In first person an outfit shows its sleeves only, as the game's own bulky outfits do (Raider and Lumberjack have their whole torso marked for
+    /// removal). The outfit moves with the arms there, so a mod that lowers or turns the gun in first person turns a plate carrier up into the view.
+    /// The sleeves stay whole, up to the shoulder: the marks round the neck, which the game goes by, cut into them, and with a wide weapon view one looked
+    /// into the open end (bow, axe). The bare body under the outfit goes the same way, or a bare chest would show where the fabric was. For everything
+    /// in a "bodyVC", the part all outfits made for this mod have. The body that a mod like FPV Legs shows in first person is another model: untouched.
+    /// </summary>
+    static class FirstPersonSleeves
+    {
+        // A corner belongs to a sleeve from this share of arm weight on (less lets the chest in, more leaves the shoulder open), one marked near the neck from
+        // the second on. Picked by drawing all outfits and two add-on packs over 31 recorded weapon poses with a weapon view of 65 degrees.
+        const float Least = 0.4f, LeastMarked = 0.5f;
+        static readonly Dictionary<Mesh, int[][]> sleeves = new Dictionary<Mesh, int[][]>();    // an outfit's mesh -> the triangles that stay, per submesh
+        static readonly Dictionary<Mesh, Mesh> bareArms = new Dictionary<Mesh, Mesh>();         // the game's bare body -> a copy with nothing but the arms
+
+        public static void Cut(GameObject part, GameObject source, Transform rig, SDCSUtils.TransformCatalog bones)
+        {
+            if (!bones.ContainsKey("LeftArm") || !bones.ContainsKey("RightArm"))
+                return;                 // a rig we don't know: rather too much than nothing at all
+            SkinnedMeshRenderer[] made = part.GetComponentsInChildren<SkinnedMeshRenderer>(true), from = source.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+            for (int i = 0; i < made.Length; i++)
+            {
+                SkinnedMeshRenderer smr = made[i];
+                Mesh m = smr.sharedMesh;
+                if (!Usable(m))
+                    continue;
+                // The game's own removal has just made this part a copy: change that one, its name and life stay as they are. (Not a "MeshMorph-" name, by
+                // which the game destroys a mesh with its part: TacticalSmartWatch still works on these meshes a moment after a change of clothes.)
+                if (from.Any(r => r.sharedMesh == m))
+                    smr.sharedMesh = m = UnityEngine.Object.Instantiate(m);
+                // strands near the neck stay away: they would hang before the eyes
+                bool strands = smr.sharedMaterials.Any(x => x != null && x.name.StartsWith("VCJute_"));
+                Mesh whole = i < from.Length && from[i].name == smr.name ? from[i].sharedMesh : null;
+                int[][] keep;
+                if (!Usable(whole) || whole.vertexCount != m.vertexCount || whole.subMeshCount != m.subMeshCount)
+                    keep = OnArms(m, smr.bones, false);
+                else if (!sleeves.TryGetValue(whole, out keep))
+                    sleeves[whole] = keep = OnArms(whole, smr.bones, !strands);
+                for (int s = 0; s < keep.Length; s++)
+                    m.SetTriangles(keep[s], s, false);
+                Unmark(m);
+            }
+            for (int c = 0; c < rig.childCount; c++)
+            {
+                if (rig.GetChild(c).name != "body")
+                    continue;
+                foreach (var smr in rig.GetChild(c).GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    Mesh m = smr.sharedMesh;
+                    if (!Usable(m))
+                        continue;
+                    bool own = MeshMorph.IsInstance(m);     // this character's own copy
+                    Mesh arms = own ? m : null;
+                    if (!own && bareArms.TryGetValue(m, out arms) && arms != null)
+                    {                   // used before: whatever a mod did to it meanwhile (a wrist pulled in under a watch) starts afresh
+                        arms.vertices = m.vertices;
+                        arms.normals = m.normals;
+                        arms.tangents = m.tangents;
+                        smr.sharedMesh = arms;
+                        continue;
+                    }
+                    if (!own)
+                    {
+                        bareArms[m] = arms = UnityEngine.Object.Instantiate(m);
+                        arms.name = m.name;
+                    }
+                    int[][] keep = OnArms(m, smr.bones, false, false);
+                    for (int s = 0; s < keep.Length; s++)
+                        arms.SetTriangles(keep[s], s, false);
+                    smr.sharedMesh = arms;
+                }
+            }
+        }
+
+        static bool Usable(Mesh m) => m != null && m.isReadable && m.vertexCount > 0 && m.boneWeights.Length == m.vertexCount;
+
+        /// <summary>
+        /// The triangles of m that are on the arms, per submesh. Corners marked for first person (color red, tools/pack_unity.py) go; with "closed" a mark
+        /// near the neck doesn't cut into a sleeve: marked triangles stay if what is left of the outfit still joins them to an unmarked one (the top of a
+        /// sleeve does, a flashlight on the shoulder or a scrap of the chest doesn't). Pieces marked to go as a whole (254) always go.
+        /// </summary>
+        static int[][] OnArms(Mesh m, Transform[] bones, bool closed, bool marked = true)
+        {
+            BoneWeight[] w = m.boneWeights;
+            bool[] arm = bones.Select(OfArm).ToArray();
+            float Of(int bone, float weight) => bone < arm.Length && arm[bone] ? weight : 0f;
+            Color32[] mark = marked ? m.colors32 : new Color32[0];
+            if (mark.Length != w.Length)
+                mark = new Color32[w.Length];      // none
+            var keep = new bool[w.Length];
+            for (int i = 0; i < w.Length; i++)
+                keep[i] = Of(w[i].boneIndex0, w[i].weight0) + Of(w[i].boneIndex1, w[i].weight1)
+                    + Of(w[i].boneIndex2, w[i].weight2) + Of(w[i].boneIndex3, w[i].weight3) >= (mark[i].r == 0 ? Least : LeastMarked);
+            if (marked)
+            {
+                for (int i = 0; i < keep.Length; i++)
+                    keep[i] &= closed ? mark[i].r != GearFirstPerson.Whole : mark[i].r == 0;
+                bool[] joined = closed ? Joined(m, keep, mark) : null;
+                for (int i = 0; closed && i < keep.Length; i++)
+                    keep[i] &= joined[i];
+            }
+            var result = new int[m.subMeshCount][];
+            for (int s = 0; s < result.Length; s++)
+            {
+                int[] t = m.GetTriangles(s);
+                int n = 0;
+                for (int i = 0; i + 2 < t.Length; i += 3)
+                {
+                    if (!keep[t[i]] || !keep[t[i + 1]] || !keep[t[i + 2]])
+                        continue;
+                    t[n++] = t[i];
+                    t[n++] = t[i + 1];
+                    t[n++] = t[i + 2];
+                }
+                Array.Resize(ref t, n);
+                result[s] = t;
+            }
+            return result;
+        }
+
+        /// <summary>Per corner: do the kept triangles join it to one without marks?</summary>
+        static bool[] Joined(Mesh m, bool[] keep, Color32[] mark)
+        {
+            Vector3[] v = m.vertices;
+            int[] all = m.triangles, up = new int[v.Length];
+            var at = new Dictionary<Vector3, int>(v.Length);        // corners in one place are one: texture seams split them
+            for (int i = 0; i < up.Length; i++)
+            {
+                if (!at.TryGetValue(v[i], out int first))
+                    at[v[i]] = first = i;
+                up[i] = first;
+            }
+            int Root(int i)
+            {
+                while (up[i] != i)
+                    i = up[i] = up[up[i]];
+                return i;
+            }
+            for (int i = 0; i + 2 < all.Length; i += 3)
+            {
+                if (!keep[all[i]] || !keep[all[i + 1]] || !keep[all[i + 2]])
+                    continue;
+                up[Root(all[i])] = Root(all[i + 1]);
+                up[Root(all[i + 1])] = Root(all[i + 2]);
+            }
+            bool Open(int i) => keep[i] && mark[i].r == 0;
+            var piece = new bool[v.Length];
+            for (int i = 0; i + 2 < all.Length; i += 3)
+                if (Open(all[i]) && Open(all[i + 1]) && Open(all[i + 2]))
+                    piece[Root(all[i])] = true;
+            var result = new bool[v.Length];
+            for (int i = 0; i < result.Length; i++)
+                result[i] = piece[Root(i)];
+            return result;
+        }
+
+        /// <summary>No marks left on this part's copy: V3.5's character shader leaves out every marked pixel in first person (_CLIPFPV_ON).</summary>
+        static void Unmark(Mesh m)
+        {
+            Color32[] c = m.colors32;
+            if (c.Length == 0)
+                return;
+            for (int i = 0; i < c.Length; i++)
+                c[i].r = 0;
+            m.colors32 = c;
+        }
+
+        static bool OfArm(Transform bone)
+        {
+            for (Transform t = bone; t != null; t = t.parent)
+                if (t.name == "LeftArm" || t.name == "RightArm")
+                    return true;
+            return false;
         }
     }
 

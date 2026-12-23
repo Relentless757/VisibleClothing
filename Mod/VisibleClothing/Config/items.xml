@@ -91,4 +91,19 @@
 			<property name="Excludes" value=""/>
 		</property>
 	</append>
+	<!-- LittleRedSonja's Never Enough Colors: the clothing can be dyed (src/GearDyes.cs, zones in clothing_dyes/dyes.json) -->
+	<conditional>
+	<if cond="mod_loaded('LittleRedSonja_NeverEnough')">
+		<csv xpath="/items/item[@name='clothingFeetT1' or @name='clothingFeetT2' or @name='clothingFeetT3' or @name='clothingHandsT1' or @name='clothingHandsT2' or @name='clothingHandsT3' or @name='clothingHeadT1' or @name='clothingHeadT2' or @name='clothingHeadT3' or @name='clothingOutfitT1' or @name='clothingOutfitT2' or @name='clothingOutfitT3']/property[@name='Tags']/@value" op="add">SonjaArmor</csv>
+		<append xpath="/items/item[@name='clothingHeadT1' or @name='clothingHeadT2' or @name='clothingHandsT1' or @name='clothingHandsT2' or @name='clothingFeetT1']">
+			<property name="SonjaDyeSlots" value="1"/>
+		</append>
+		<append xpath="/items/item[@name='clothingHeadT3' or @name='clothingOutfitT1' or @name='clothingOutfitT2' or @name='clothingHandsT3' or @name='clothingFeetT2' or @name='clothingFeetT3']">
+			<property name="SonjaDyeSlots" value="2"/>
+		</append>
+		<append xpath="/items/item[@name='clothingOutfitT3']">
+			<property name="SonjaDyeSlots" value="4"/>
+		</append>
+	</if>
+	</conditional>
 </configs>
