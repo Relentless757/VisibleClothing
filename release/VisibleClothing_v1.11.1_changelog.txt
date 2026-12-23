@@ -1,0 +1,25 @@
+Visible Clothing: changes since 1.6.1
+
+Version 1.11.1
+- In first person an outfit now shows its sleeves only. Vests and collars no longer block the view when a mod lowers your gun, and you can't look into open sleeves with a bow or an axe anymore.
+- Biome Gear: strap ends stay attached to the belt.
+
+Version 1.11.0
+- Biome Gear: the fronts of long coats lie on your thighs when you crouch, sprint or jump instead of crumpling.
+- Needed for the Desert Gear and Snow Gear of the optional Biome Gear file.
+
+Version 1.10.0
+- Dyes: with LittleRedSonja's Never Enough Colors installed, all 12 clothing items can be dyed, shirt and pants separately. Clothing gets a Modify entry in its menu for that. Without that mod nothing changes.
+- Clothing packs can be dyed too, and can add camo patterns (Elisk's Armor Pack does both).
+
+Version 1.9.0
+- Support for the Smoke Gear of the optional Biome Gear file, with a see-through visor and a hose and straps that move.
+- RE Inventory's worn backpack isn't drawn while the Smoke Gear shows, because its air tank is there.
+
+Version 1.8.0
+- Biome gear outfits: with the optional Biome Gear file, right-click a worn piece of biome gear on the character screen to show or hide it.
+- Fixed cloth parts (drawstrings, the Riot helmet's drape) that were visible from one side only on V3.5.
+
+Version 1.7.0
+- Helmet mods can now show on your character. The gas masks in Elisk's Armor Pack use this.
+- Radiation resistance works: the game has this stat, but it never reduced the damage from fallout, barrels, pools or storms. Now it does, for any item that has it.

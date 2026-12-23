@@ -155,7 +155,7 @@ def main():
               f"{'.'.join(map(str, needs))} or later. Install: extract so you have",
               f"Mods/{name}/ModInfo.xml next to Mods/VisibleClothing/. Remove any of these separate pack folders",
               "you have installed: " + ", ".join(mod for mod, _ in worn) + " (otherwise their items are defined twice).", "",
-              "Sets:"] + sets
+              "Sets:"] + sets + ([""] + cfg["readme"] if cfg.get("readme") else [])
     open(os.path.join(out, "README.txt"), "w", encoding="utf-8", newline="").write(CRLF.join(readme) + CRLF)
     modinfo = (f'<?xml version="1.0" encoding="UTF-8"?>{CRLF}<xml>{CRLF}'
                f'\t<Name value="{xml_attr(name)}" />{CRLF}'

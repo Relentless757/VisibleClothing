@@ -1,0 +1,14 @@
+OPTIONAL FILE ON THE VISIBLE CLOTHING PAGE
+
+File name: Biome Gear
+Version: 0.3.1
+Category: Optional files
+
+File description (short, plain text):
+Shows the Smoke, Desert, Snow and Radiation Gear on your character. Right-click the worn gear on the character screen to show or hide it. No new items. Needs Visible Clothing 1.11.1 or newer.
+
+Changelog:
+Version 0.3.1 (first release)
+- Models for all four biome gears, male and female: Smoke, Desert, Snow and Radiation Gear.
+- Right-click the gear's slot to show or hide it. Stats and set bonuses of your hidden armor still count.
+- Coats, capes, scarves, straps and hanging gear move with you.

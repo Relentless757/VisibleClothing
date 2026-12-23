@@ -986,3 +986,10 @@ resistance(military being best, Scavenger worst.)."
   Urban, Snow generated with Runway. Multi-Terrain stays our own (MultiCam belongs to a company). `packs/Camos/from_swatch.py`, sources in `packs/Camos/README.md`.
 - Names unchanged (saved on dyed items). Opus 5.6 review: OK. Seen on the Military set in the private 3.5 copy, all nine. Before a public release: replace the user's photo, origin unknown.
 - DEPLOYED to 3.5 on 2026-12-22 19:53 (user: "Yes deploy."): Armor Pack 1.6.1, 43 files, identical to the build. Backup of 1.6.0: `_backup_VisibleClothing_ElisksArmorPack/20261222_195348`. To test: t29. Not committed.
+
+## 2026-12-23: Nexus release files: Visible Clothing 1.11.1, Elisk's Armor Pack 1.6.1, Biome Gear 0.3.1
+
+- Zips in `My Mods\Nexus Upload Safe`: `VisibleClothing_v1.11.1.zip`, `ElisksArmorPack_v1.6.1.zip`, `BiomeGear_for_VisibleClothing_v0.3.1.zip` (optional file on the Visible Clothing page, the user's plan). Every file equals
+  the installed 3.5 copy, except the Armor Pack's README.txt: it now warns to destroy the gas masks before removing the pack (`readme` in packs/combined.json, tools/combine_packs.py). Texts: `release/`, `packs/release/`; made by `_work/nexus_texts.py`, zips by `_work/nexus_zip.py`.
+- DLL compiled against 3.2, 3.4 and 3.5: same bytes.
+- combine_packs.py calls the camos stale now (file times only): run `python tools/build_camos.py packs/Camos` before the next combine. Upload = the user's.

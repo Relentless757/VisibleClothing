@@ -1,0 +1,152 @@
+[center][size=6][b]Visible Clothing[/b][/size]
+[size=3][i]Version 1.11.1  |  Author: Elisk  |  7 Days to Die V3.5[/i][/size][/center]
+
+[line]
+
+[size=4][b]Overview[/b][/size]
+
+The clothing you wear under armor for cold protection is invisible on your character. Visible Clothing gives all 12 of these items real 3D models, so the layers under your armor show up in game.
+
+It is also the base for add-ons with their own armor and outfits:
+
+[list]
+[*][b]Biome Gear[/b] (optional file on this page): the Smoke, Desert, Snow and Radiation Gear as outfits you can see.
+[*][b]Elisk's Armor Pack[/b] (its own page): five armor sets and three gas masks.
+[/list]
+
+[size=4][b]What it adds[/b][/size]
+
+[list]
+[*][b]Head:[/b] Tattered Cap Liner, Patchwork Cap Liner, ThermaCore Cap Liner (the ThermaCore one is a full balaclava with face mask)
+[*][b]Body:[/b] Tattered Undergarments, Patchwork Long Underwear, ThermaCore Combat Layer (each is a shirt plus matching pants)
+[*][b]Hands:[/b] Tattered Glove Liners (fingerless), Patchwork Glove Liners, ThermaCore Glove Liners (full gloves)
+[*][b]Feet:[/b] Tattered Socks, Patchwork Socks, ThermaCore Socks
+[/list]
+
+Male and female versions of every piece are included.
+
+[size=4][b]When clothing is shown[/b][/size]
+
+A clothing piece is drawn only when its matching armor slot (head, chest, hands or feet) is empty, or when that armor piece is set to "Hidden" in the cosmetics menu. If armor is visible in that slot, the clothing underneath stays hidden.
+
+[size=4][b]Optional file: Biome Gear[/b][/size]
+
+Adds models for the biome gear you already have. No new items, recipes or stats.
+
+[list]
+[*][b]Smoke Gear[/b] (Burnt Forest): firefighter coat, helmet, full-face mask with a clear visor and an air tank.
+[*][b]Desert Gear[/b]: hat, sunglasses, camouflage scarf, canvas coat, belts with pouches and a canteen.
+[*][b]Snow Gear[/b]: fur-lined plaid coat, trapper hat with goggles and face mask, leather gloves, snow boots.
+[*][b]Radiation Gear[/b] (Wasteland): hooded coat with plates and cape, gas mask, spare filters and a Geiger counter.
+[/list]
+
+How it works:
+
+[list]
+[*]Wear the gear in its slot as always. It starts hidden. [b]Right-click the slot[/b] on the character screen to show it, and again to hide it. On a controller, use the "take half" button.
+[*]One gear shows at a time. While it shows, your armor and clothing aren't drawn, but their stats, set bonuses and mods still count.
+[*]Coats, capes, scarves and hanging gear move with you.
+[*]In first person you see its sleeves and gloves.
+[*]Needs Visible Clothing 1.11.1 or newer.
+[/list]
+
+[size=4][b]Dyes[/b][/size]
+
+With [url=https://www.nexusmods.com/7daystodie/mods/10240]LittleRedSonja's Never Enough Colors[/url] installed (optional, not included), all 12 clothing items can be dyed. Pick [b]Modify[/b] in the item's menu; shirt and pants take separate colors. Dyed clothing uses extra video memory because each dyed piece needs its own copy of its textures.
+
+[size=4][b]Details[/b][/size]
+
+[list]
+[*]Hats are fitted to each of the 16 head and face shapes per sex.
+[*]Uses the game's own character shader, so lighting matches vanilla gear.
+[*]In first person an outfit shows its sleeves only. Gloves follow your fingers, and full gloves hide the hand underneath.
+[*]Pants go over vanilla boots and over the mod's own socks.
+[*]Tattered pants have drawstrings with cloth physics.
+[/list]
+
+[size=4][b]Requirements[/b][/size]
+
+[list]
+[*][b]Easy Anti-Cheat must be OFF.[/b] The mod contains a DLL and Harmony patches.
+[*][b]Multiplayer:[/b] install it, and any add-ons, on the server and on every client.
+[*][b]Game version:[/b] made for and tested on V3.5. It should also run on V3.2 to V3.4, but this version hasn't been fully tested there.
+[/list]
+
+[size=4][b]Installation[/b][/size]
+
+[list]
+[*]Extract the zip into your 7 Days To Die "Mods" folder.
+[*]Check that you now have Mods/VisibleClothing/ containing ModInfo.xml, Config, Resources, UIAtlases and VisibleClothing.dll.
+[*]For the biome gear, also download the optional file and extract it the same way, so you have Mods/VisibleClothing_BiomeGear/ next to it.
+[/list]
+
+[b]Updating:[/b] delete the old Mods/VisibleClothing folder first, then extract the new one.
+
+It is safe to add to an existing save. It adds no new items or blocks.
+
+[size=4][b]Uninstall[/b][/size]
+
+Remove add-ons first (Elisk's Armor Pack has its own steps, see its page), then delete Mods/VisibleClothing. The Biome Gear file can be removed at any time: the gear just goes back to having no model.
+
+[size=4][b]Compatibility[/b][/size]
+
+[list]
+[*]Other mods that give these clothing items a model, or that replace the player character system, may conflict.
+[*]Weapon mods that replace the first-person arms are supported: the clothing hides along with the player's arms.
+[*]Works with mods that show your own body in first person, such as FPV Legs.
+[*]RE Inventory's worn backpack sits on the back of the Desert, Snow and Radiation Gear. It isn't drawn while the Smoke Gear shows, but you keep wearing it with everything in it.
+[/list]
+
+[size=4][b]Known limitations[/b][/size]
+
+[list]
+[*]Hats have not been checked with every hairstyle. Very large hairstyles may poke through.
+[*]The balaclava's face mask is shaped for the faces in the base game only.
+[*]The cosmetics window always previews your armor, not the biome gear.
+[/list]
+
+[size=4][b]For modders: make your own visible clothing[/b][/size]
+
+Visible Clothing is also a framework. With it installed, any clothing-slot item that has a model gets the same treatment: hidden under shown armor, the game's own shader, hats fitted to every head. Add-ons are plain XML + asset bundle mods with no DLL of their own.
+
+[list]
+[*][b]XML only:[/b] new items that reuse this mod's models (a ready example mod is in the repository).
+[*][b]Clothing packs:[/b] the same Blender/Unity tools used for this mod fit your own models to the game body and write the add-on mod for you. You need your own copy of the game, Blender and Unity.
+[*][b]Your own pipeline:[/b] the conventions a bundle must follow are documented.
+[/list]
+
+Guide: [url=https://github.com/Relentless757/VisibleClothing/blob/main/docs/MAKING_CLOTHING.md]docs/MAKING_CLOTHING.md[/url]
+
+[size=4][b]Changelog[/b][/size]
+
+[list]
+[*][b]1.11.1:[/b] In first person an outfit now shows its sleeves only. Vests and collars no longer block the view when a mod lowers your gun, and you can't look into open sleeves with a bow or an axe anymore. Biome Gear: strap ends stay attached to the belt.
+[*][b]1.11.0:[/b] Biome Gear: the fronts of long coats lie on your thighs when you crouch, sprint or jump instead of crumpling. Needed for the Desert Gear and Snow Gear of the optional Biome Gear file.
+[*][b]1.10.0:[/b] Dyes: with LittleRedSonja's Never Enough Colors installed, all 12 clothing items can be dyed, shirt and pants separately. Clothing gets a Modify entry in its menu for that. Without that mod nothing changes. Clothing packs can be dyed too, and can add camo patterns (Elisk's Armor Pack does both).
+[*][b]1.9.0:[/b] Support for the Smoke Gear of the optional Biome Gear file, with a see-through visor and a hose and straps that move. RE Inventory's worn backpack isn't drawn while the Smoke Gear shows, because its air tank is there.
+[*][b]1.8.0:[/b] Biome gear outfits: with the optional Biome Gear file, right-click a worn piece of biome gear on the character screen to show or hide it. Fixed cloth parts (drawstrings, the Riot helmet's drape) that were visible from one side only on V3.5.
+[*][b]1.7.0:[/b] Helmet mods can now show on your character. The gas masks in Elisk's Armor Pack use this. Radiation resistance works: the game has this stat, but it never reduced the damage from fallout, barrels, pools or storms. Now it does, for any item that has it.
+[*][b]1.6.1:[/b] the still-crouch camouflage only starts once nothing is after you, and looking around ends it.
+[*][b]1.6.0:[/b] jute strands on clothing packs are lit like vanilla gear and sway as you move. Packs can add a still-camouflage set bonus (the Ghillie set in Elisk's Armor Pack).
+[*][b]1.5.0:[/b] cloth physics for pieces such as a helmet's rear drape.
+[*][b]1.4.0:[/b] skin no longer pokes through pack outfits at elbows, knees, shoulders and armpits. Better fabric, plate and metal materials, and see-through visors.
+[*][b]1.3.0:[/b] clothing-pack armor appears in the cosmetics menu and unlocks by scrapping it, like vanilla armor.
+[*][b]1.2.0:[/b] runs on V3.2, V3.3 and V3.4 (one download for all three). Sharper clothing: textures are now built at the same resolution as vanilla armor (outfits 4096, hats, gloves and socks 2048), about twice the detail on hats, gloves and socks. ThermaCore Glove Liners: smoother, more detailed model and a fabric surface instead of the plastic look. The download is larger (about 300 MB).
+[*][b]1.1.1:[/b] compatibility with weapon mods that bring their own first-person arms (IGP / IZY Classic and others that hide the player's arms): the glove liners and shirt sleeves now hide together with the player's arms. Mods that keep the player's arms (e.g. MeleeOverhaulProto's vanilla-arms option) keep showing them.
+[*][b]1.1.0:[/b] framework release. Hat fitting works for any add-on hat (not only this mod's), modder guide, example add-ons and pack tools. Patchwork and ThermaCore shirt sleeves now lie over the glove liners instead of clipping through them. Refitted Patchwork Long Underwear shirt (sleeves), Patchwork Glove Liners and ThermaCore Cap Liner.
+[*][b]1.0.0:[/b] first release.
+[/list]
+
+[size=4][b]Credits & AI disclosure[/b][/size]
+
+[list]
+[*]Clothing models were generated with Tripo AI and hand-fitted by Elisk in Blender.
+[*]Biome gear: concept art was generated with AI image tools. The models were made in Blender with AI help, one of them on a Tripo AI base; the Snow Gear model is by Elisk.
+[*]The fitting pipeline, code and packaging were built with AI assistance (Claude).
+[*]Dye support works with LittleRedSonja's Never Enough Colors. None of its files are included.
+[*]No game files are included.
+[/list]
+
+[size=4][b]Source code[/b][/size]
+
+[url=https://github.com/Relentless757/VisibleClothing]https://github.com/Relentless757/VisibleClothing[/url]
