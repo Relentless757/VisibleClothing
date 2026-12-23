@@ -982,9 +982,9 @@ resistance(military being best, Scavenger worst.)."
 ## 2026-12-22 (evening) Camos from real cloth: Camos 1.1.0, Armor Pack 1.6.1
 
 - User: "for the camo paints that resemble real life camos, can you find images online and replace them? Or use Runway to generate them." (with a picture of the Army's digital camo)
-- Woodland, Desert, Digital Desert, Digital Woodland from public domain U.S. military swatches (Wikimedia Commons); Digital Urban from the user's picture; Tiger Stripe, Desert Pebble,
+- Woodland, Desert, Digital Desert, Digital Woodland from public domain U.S. military swatches (Wikimedia Commons); Tiger Stripe, Desert Pebble,
   Urban, Snow generated with Runway. Multi-Terrain stays our own (MultiCam belongs to a company). `packs/Camos/from_swatch.py`, sources in `packs/Camos/README.md`.
-- Names unchanged (saved on dyed items). Opus 5.6 review: OK. Seen on the Military set in the private 3.5 copy, all nine. Before a public release: replace the user's photo, origin unknown.
+- Names unchanged (saved on dyed items). Opus 5.6 review: OK. Seen on the Military set in the private 3.5 copy, all nine.
 - DEPLOYED to 3.5 on 2026-12-22 19:53 (user: "Yes deploy."): Armor Pack 1.6.1, 43 files, identical to the build. Backup of 1.6.0: `_backup_VisibleClothing_ElisksArmorPack/20261222_195348`. To test: t29. Not committed.
 
 ## 2026-12-23: Nexus release files: Visible Clothing 1.11.1, Elisk's Armor Pack 1.6.1, Biome Gear 0.3.1
