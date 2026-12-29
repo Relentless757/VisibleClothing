@@ -1005,7 +1005,7 @@ resistance(military being best, Scavenger worst.)."
 - Tested in the private 3.5 copy: a character saved in the RIOT set, first actions right after spawning. 1.11.1: 3 errors with watch 1.0.1 and with 1.0.2. 1.11.2: none with either, none without the
   watch; dyes, view changes, undressing; no copies left over. Opus 5.6 review: no blocking problems, its one suggestion is in.
 - Test trap: a test character saved without a head variant has no head and no eyes, and removing mods from a test world scrambles the saved equipment ("EndOfStreamException", stuck at spawning).
-- DEPLOYED to 3.5 on 2026-12-26 18:12 (user: "Deploy"): 9 files, DLL 20be9892, identical to the build. Backup of 1.11.1: `_backup_VisibleClothing/20261226_181241`. Not tested by the user yet, not committed.
+- DEPLOYED to 3.5 on 2026-12-26 18:12 (user: "Deploy"): 9 files, DLL 20be9892, identical to the build. Backup of 1.11.1: `_backup_VisibleClothing/20261226_181241`. Not tested by the user yet. Committed with 1.12.0 (2c4d47b).
 
 ## 2026-12-29: gas masks work with Brotteil's GP-9 Gas Mask (Visible Clothing 1.12.0, Armor Pack 1.7.0, Gas Masks 0.3.0)
 
@@ -1018,4 +1018,20 @@ resistance(military being best, Scavenger worst.)."
   once, saved while on, first-person animations next to the GP-9's, one equipment packet per switch (read back: right). Without the GP-9 mod: as before. NOT tested: two real players.
 - Same DLL bytes compiled against 3.2, 3.4 and 3.5 (b3d3ad8b). Opus 5.6 review in two rounds, findings fixed and retested.
 - UPDATED THE PARKED COPIES on 2026-12-29 13:40 (user: "Update parked copies"): `3.5\Parked Mods\Clothing testing\VisibleClothing` 1.12.0 and `VisibleClothing_ElisksArmorPack` 1.7.0,
-  identical to the builds. The replaced files: `3.5\_backup_VisibleClothing\20261229_134053_parked`. Not in `Mods`, not tested by the user (t32), not committed.
+  identical to the builds. The replaced files: `3.5\_backup_VisibleClothing\20261229_134053_parked`. Not in `Mods`, not tested by the user (t32). Committed 2026-12-29 (2c4d47b, packs 5a3bde8).
+
+## 2026-12-29: Riot Control Helmet, a visor that goes up for a gas mask (Visible Clothing 1.13.0, Armor Pack 1.8.0, Riot 0.4.0)
+
+- User: "I want to add another helmet to the armor pack. The image shows the helmet I'd like to see. The visor will be up while a gas mask is worn and down while no gas mask is worn. It will be a heavy
+  armor helmet." Take A of two concepts. Modeled in Blender by script (`Custom Armor Sets/RiotVisorHelmet`, shape read off a 4K turnaround sheet).
+- `HelmetMods`: property class `VisibleClothingUnmasked` (dropped while no mask is on), next to `VisibleClothingMasked`. The visor is in the mesh twice. `MetroMaskLink`: `Face`, `Gp9On`; `MaskSwitch` rebuilds the body for a
+  GP-9 too if the drawn helmet has a visor, and the switch is sent to other players.
+- Tools: `only_with_mask`, lists of points and points per sex (small pieces lie so close that the male points picked other pieces on the female mesh; the build stops on that), `follow_face` `{"soft", "fade"}`
+  for hard helmets (the hat rule bent the shell by 18 mm on native03 while the visor stayed), `deploy.py` asks for 1.13.0.
+- Traps: closing holes adds faces whose UVs run across the sheet (give them one UV point); a margin drawn by edge distance leaks past sharp triangle tips.
+- Tested in the private 3.5 copy: all three masks and the GP-9 on and off, as a cosmetic, both sexes, 12 faces, dyes, save and reload, first person and back, the preview, without the GP-9 mod, the Ghillie hood and
+  the old Riot Helmet. NOT tested: two real players. Same DLL bytes for 3.4 and 3.5 (353c90ff).
+- Opus 5.6 review: nothing blocking, one real bug: models built without a character (the game's `setupEquipment` for a list of models: profile preview, other mods' item views and portraits) showed both visors.
+  Fixed in `HelmetMods.SlotLoaded` (such a helmet counts as worn without a mask) and retested (11496 of 13356 triangles, no raised visor). Its two notes on the build tools are in as well.
+- UPDATED THE PARKED COPIES on 2026-12-29 14:37 (user: "Update parked copies"): `3.5\Parked Mods\Clothing testing`, both identical to the builds. The 12 replaced files: `3.5\_backup_VisibleClothing\20261229_143739_parked`.
+  Not in `Mods`, not tested by the user (t33).

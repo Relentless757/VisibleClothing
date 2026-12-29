@@ -119,7 +119,8 @@ def simulate():
             at = np.concatenate([np.array(p["verts"], float) for p in hp]); cache = os.path.join(os.path.dirname(vc_pack.OUT), f"faces_{gear['head']}_{sex}.npz")      # not in out: deploy.py compares that with the bundle
             old = dict(np.load(cache)) if os.path.exists(cache) else None      # dict: reads it all and lets go of the file
             if old is None or old["at"].shape != at.shape or not np.allclose(old["at"], at):
-                nm, dl = pack_unity.shapes_for(vc_pack.items()[gear["head"]], at.ravel().tolist(), sex)
+                off = np.cumsum([0] + [len(p["verts"]) for p in hp]); tr = np.concatenate([np.array(p["tris"]).reshape(-1, 3) + o for p, o in zip(hp, off)])
+                nm, dl = pack_unity.shapes_for(vc_pack.items()[gear["head"]], at.ravel().tolist(), sex, tr.ravel().tolist())
                 tmp = f"{cache}.{os.getpid()}.npz"; np.savez(tmp, at=at, names=np.array(nm), D=np.array(dl).reshape(len(nm), -1, 3)); os.replace(tmp, cache); old = dict(np.load(cache))
             D = old["D"][list(old["names"]).index(face)]; a = 0
             for p in hp:

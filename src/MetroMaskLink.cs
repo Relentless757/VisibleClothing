@@ -100,6 +100,12 @@ namespace VisibleClothing
 
         internal static bool Shown(EntityAlive entity, ItemValue mask) => mask != null && mask.Activated && Gp9(entity)?.Activated != true;
 
+        /// <summary>A GP-9 is worn and switched on.</summary>
+        public static bool Gp9On(EntityAlive entity) => Active && entity is EntityPlayer && Gp9(entity)?.Activated == true;
+
+        /// <summary>What the body depends on: our mask on the face, or (only for a helmet with a visor) a GP-9.</summary>
+        internal static int Face(EntityAlive entity, bool visor) => Shown(entity, Worn(entity)) ? 1 : visor && Gp9On(entity) ? 2 : 0;
+
         static ItemValue Gp9(EntityAlive entity)
         {
             for (int i = 0, n = entity.equipment.GetSlotCount(); i < n; i++)
@@ -135,8 +141,10 @@ namespace VisibleClothing
             EntityPlayerLocal player = GameManager.Instance?.World?.GetPrimaryPlayer();
             if (player == null)
                 return;
-            ItemValue mask = Worn(player);
-            int state = mask == null ? 0 : (mask.Activated ? 1 : 0) + (Gp9(player)?.Activated == true ? 2 : 0);     // both decide what is on the face
+            ItemValue mask = Worn(player), gp9 = Gp9(player);
+            // both decide what is on the face; a GP-9 alone matters for a helmet whose visor goes up
+            bool visor = mask == null && gp9 != null && HelmetMods.HasVisor(SetupEquipmentPatch.DrawnArmor(player.equipment, (int)EquipmentSlots.Head, false, false));
+            int state = mask == null && !visor ? 0 : (mask?.Activated == true ? 1 : 0) + (gp9?.Activated == true ? 2 : 0);
             if (state != lastState)
                 player.bPlayerEquipmentChanged = true;
             lastState = state;
@@ -165,16 +173,17 @@ namespace VisibleClothing
         {
             if (!Active || isUI || rig == null || !(entity is EntityPlayer) || !(entity.emodel is EModelSDCS model) || model.IsFPV)
                 return;
-            ItemValue mask = Worn(entity);
+            bool visor = HelmetMods.Visor, any = visor || Worn(entity) != null;
             if (!rig.TryGetComponent(out MaskSwitch s))
             {
-                if (mask == null)
+                if (!any)
                     return;
                 s = rig.AddComponent<MaskSwitch>();
             }
-            s.enabled = mask != null;
+            s.enabled = any;
             s.entity = entity;
-            s.shown = Shown(entity, mask);
+            s.visor = visor;
+            s.face = Face(entity, visor);
         }
 
         // ---- in the hands
@@ -296,11 +305,13 @@ namespace VisibleClothing
         static Transform Named(GameObject g, string name) => g.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name);
     }
 
-    /// <summary>On a player's third-person body: builds it again when the gas mask in the helmet was switched on or off.</summary>
+    /// <summary>On a player's third-person body: builds it again when the gas mask in the helmet, or a GP-9 under a helmet with
+    /// a visor, was switched on or off.</summary>
     public class MaskSwitch : MonoBehaviour
     {
         public EntityAlive entity;
-        public bool shown;
+        public bool visor;
+        public int face;
         float next;
 
         void Update()
@@ -310,8 +321,7 @@ namespace VisibleClothing
             next = Time.time + 0.25f;
             if (entity == null || entity.IsDead() || !(entity.emodel is EModelSDCS model) || model.IsFPV)
                 return;
-            ItemValue mask = MetroMaskLink.Worn(entity);
-            if (mask == null || MetroMaskLink.Shown(entity, mask) == shown)
+            if (MetroMaskLink.Face(entity, visor) == face)
                 return;
             next = Time.time + 1f;      // the game doesn't build a body that is switched off: ask again later
             model.UpdateEquipment();

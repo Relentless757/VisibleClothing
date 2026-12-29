@@ -765,8 +765,7 @@ namespace VisibleClothing
             }
             try
             {
-                if (isGear)
-                    HelmetMods.Stitched(sourceObj, __result);   // before the head fit: it may swap in a trimmed mesh
+                HelmetMods.Stitched(sourceObj, __result);   // before the head fit: it may swap in a trimmed mesh. isGear or not: only a helmet it was told about
             }
             catch (Exception e)
             {

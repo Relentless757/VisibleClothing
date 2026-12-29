@@ -45,6 +45,7 @@ JUTE_VC = (1, 6, 0)        # jute (the game's shader, swing bones)
 CAMO_VC = (1, 6, 1)        # the vcStillCamo set bonus: not while anything targets you, looking around ends it
 HELMET_MOD_VC = (1, 7, 0)  # item_modifiers.xml with SDCS models (gas masks), radiation resistance
 GEAR_VC = (1, 8, 0)        # VisibleClothingGear (biome gear shown as an outfit), VCS swing bones
+VISOR_VC = (1, 13, 0)      # VisibleClothingUnmasked: a helmet's visor goes up with a gas mask
 HIDES_VC = (1, 9, 0)       # hides_attached: a worn backpack model isn't drawn while the gear shows
 PANEL_VC = (1, 11, 1)      # pack item "panel_gap": the front of a coat lies on the raised thigh (VCP hinge bones), 1.11.1: straps in front stay on the belt
 
@@ -159,6 +160,8 @@ def stage(target):
         need = max(need, COSMETIC_VC)
     if 'class="VisibleClothingSkin"' in xml:
         need = max(need, SKIN_VC)
+    if 'class="VisibleClothingUnmasked"' in xml:
+        need = max(need, VISOR_VC)
     if 'class="VisibleClothingGear"' in xml:
         need = max(need, HIDES_VC if 'name="hides_attached"' in xml else GEAR_VC)
     mods = os.path.join(st, "Config", "item_modifiers.xml")

@@ -66,18 +66,25 @@ def skin_xml(it, indent="\t\t"):
 
 
 def under_mask_xml(it, indent="\t\t"):
-    """VisibleClothingMasked: the vertices of a helmet's mesh that go away while a helmet mod with a model (a gas mask)
-    is drawn with it. pack.json "under_mask": [x, y, z] names one point (Unity meters, on the male fit's reference
-    head: the nose tip is about 0, 1.675, 0.13) of the connected piece to drop, e.g. the ghillie hood's balaclava and
-    goggles. The vertex order is the bundle's, from the mesh data tools/pack_unity.py wrote for Unity."""
-    at = it.get("under_mask")
-    if not at:
+    """Which vertices of a helmet's mesh go away while a gas mask is on (a helmet mod with a model), and which while
+    none is:
+      "under_mask"      -> VisibleClothingMasked: gives way to a mask (the ghillie hood's balaclava and goggles, a
+                           visor in its closed position, a chin strap)
+      "only_with_mask"  -> VisibleClothingUnmasked: shows only with a mask (the same visor in its raised position);
+                           needs Visible Clothing 1.13.0
+    Each is a point [x, y, z] or a list of them (Unity meters, on the male fit's reference head: the nose tip is about
+    0, 1.675, 0.13), or {"male": [...], "female": [...]} where small pieces lie close together; the whole connected
+    piece nearest to a point goes. The vertex order is the bundle's, from the mesh
+    data tools/pack_unity.py wrote for Unity."""
+    if not it.get("under_mask"):
+        if it.get("only_with_mask"):
+            sys.exit(f"{it['id']}: \"only_with_mask\" needs \"under_mask\" too")
         return ""
     import base64
     import numpy as np
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    rows = []
+    rows = {"under_mask": [], "only_with_mask": []}
     for sex in ("male", "female"):
         d = json.load(open(os.path.join(vc_pack.UNITY_DIR, "Data", f"{it['id']}_{sex}.json")))
         P = np.array(d["verts"]).reshape(-1, 3)
@@ -89,14 +96,36 @@ def under_mask_xml(it, indent="\t\t"):
         _, lab = connected_components(coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 0]],
                                                                         np.r_[E[:, 1], E[:, 2]])), shape=(n, n)))
         lab = lab[weld]
-        hide = lab == lab[np.linalg.norm(P - np.array(at, float), axis=1).argmin()]
-        share = hide[T].all(1).mean()
-        if share > 0.5:
-            sys.exit(f"{it['id']}: \"under_mask\" {at} picks a piece with {share:.0%} of the {sex} mesh's triangles")
-        bits = np.packbits(hide, bitorder="little").tobytes()
-        rows.append(f'{indent}\t<property name="{sex}" value="{len(P)}:{base64.b64encode(bits).decode()}"/>')
-        print(f"  {it['id']} {sex}: {int(hide.sum())} of {len(P)} vertices ({share:.0%} of the triangles) give way to a mask")
-    return f'{indent}<property class="VisibleClothingMasked">\n' + "\n".join(rows) + f"\n{indent}</property>\n"
+        gone = {}
+        for key, xml in rows.items():
+            at = it.get(key)
+            if not at:
+                continue
+            at = np.array(at[sex] if isinstance(at, dict) else at, float).reshape(-1, 3)
+            near = [np.linalg.norm(P - a, axis=1) for a in at]
+            far = [f"{list(a)} ({d.min() * 1000:.0f} mm)" for a, d in zip(at, near) if d.min() > 0.03]
+            if far:
+                sys.exit(f"{it['id']}: \"{key}\": nothing of the {sex} mesh near {', '.join(far)}")
+            picked = [lab[d.argmin()] for d in near]
+            if len(set(picked)) < len(picked):
+                sys.exit(f"{it['id']}: \"{key}\": two points pick the same piece of the {sex} mesh")
+            hide = gone[key] = np.isin(lab, picked)
+            share = hide[T].all(1).mean()
+            if share > 0.5:
+                sys.exit(f"{it['id']}: \"{key}\" picks {share:.0%} of the {sex} mesh's triangles")
+            bits = np.packbits(hide, bitorder="little").tobytes()
+            xml.append(f'{indent}\t<property name="{sex}" value="{len(P)}:{base64.b64encode(bits).decode()}"/>')
+            print(f"  {it['id']} {sex}: {int(hide.sum())} of {len(P)} vertices ({share:.0%} of the triangles) "
+                  + ("give way to a mask" if key == "under_mask" else "show only with a mask"))
+        n_gone = {k: int(v.sum()) for k, v in gone.items()}
+        if sex == "male":
+            n_male = n_gone
+        elif n_gone != n_male:
+            print(f"  !! {it['id']}: male and female don't drop the same number of vertices ({n_male}, {n_gone}): check the points")
+        if len(gone) == 2 and (gone["under_mask"] & gone["only_with_mask"]).any():
+            sys.exit(f"{it['id']}: a piece is in both \"under_mask\" and \"only_with_mask\"")
+    return "".join(f'{indent}<property class="{cls}">\n' + "\n".join(rows[key]) + f"\n{indent}</property>\n"
+                   for key, cls in (("under_mask", "VisibleClothingMasked"), ("only_with_mask", "VisibleClothingUnmasked")) if rows[key])
 
 
 def modifiers_xml(items):

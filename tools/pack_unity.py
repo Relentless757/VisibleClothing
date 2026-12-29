@@ -159,7 +159,7 @@ def pack(path):
     if kind == "head" and not ((vc_pack.items() or {}).get(item) or {}).get("fixed_shape"):   # fixed_shape: hides the head
         cfg = (vc_pack.items() or {}).get(item) or {}
         main_acc["shapeNames"], main_acc["shapeDeltas"] = \
-            shapes_for(cfg, main_acc["verts"], sex)
+            shapes_for(cfg, main_acc["verts"], sex, sum((list(s["tris"]) for s in main_acc["subs"]), []))
         print(f"  {item} {sex}: {len(main_acc['shapeNames'])} head-fit blend shapes")
         if jute_anchor:   # each card vertex moves with the head point under its anchor
             jute_acc["shapeNames"], jute_acc["shapeDeltas"] = head_shapes(jute_anchor, sex)
@@ -527,9 +527,50 @@ def face_shapes_smooth(Vflat, sex):
     return names, deltas
 
 
-def shapes_for(cfg, Vflat, sex):
-    """The per-face shapes of a head piece, by its pack.json "follow_face" (true, "smooth", or none: a hat)."""
+def face_shapes_hard(Vflat, sex, f, tris):
+    """A hard helmet (pack.json "follow_face": {"soft": points, "fade": [top, bottom]}): nothing bends or moves but the connected
+    pieces at the "soft" points ([x, y, z] in Unity meters, a list per sex: a chin strap), which follow the face as in
+    face_shapes_smooth. Between the heights "fade" that goes from nothing (above top, where the strap hangs on the helmet)
+    to all of it. Stops if a head doesn't fit in the hard part: its crown (y > 1.765) must stay 8 mm inside."""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
+    P, T = np.array(Vflat, float).reshape(-1, 3), np.array(tris).reshape(-1, 3)
+    _, weld = np.unique(np.round(P, 5), axis=0, return_inverse=True)
+    weld = weld.reshape(-1)
+    E = weld[T]
+    n = weld.max() + 1
+    lab = connected_components(coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 0]], np.r_[E[:, 1], E[:, 2]])), shape=(n, n)))[1][weld]
+    near = [np.linalg.norm(P - np.array(a), axis=1) for a in f["soft"][sex]]
+    picked = [lab[d.argmin()] for d in near]
+    if max(d.min() for d in near) > 0.03 or len(set(picked)) < len(picked):
+        raise SystemExit(f'"follow_face" "soft": a point is more than 30 mm from the {sex} mesh, or two pick the same piece')
+    soft = np.isin(lab, picked)
+    if soft.mean() > 0.4:
+        raise SystemExit(f'"follow_face" "soft": the points pick {soft.mean():.0%} of the {sex} mesh')
+    names, deltas = face_shapes_smooth(P[soft].reshape(-1).tolist(), sex)
+    top, bottom = f["fade"]
+    w = np.clip((top - P[soft][:, 1]) / (top - bottom), 0, 1)
+    w = (w * w * (3 - 2 * w))[None, :, None]
+    D = np.zeros((len(names), len(P), 3))
+    D[:, soft] = np.array(deltas).reshape(len(names), -1, 3) * w
+    room, least = cKDTree(P[~soft]), (9.0, "")
+    for name in names:
+        H = head_mesh(sex, name)[0]
+        H = H[H[:, 1] > 1.765]
+        least = min(least, (float(room.query(H)[0].min()), name))
+    if least[0] < 0.008:
+        raise SystemExit(f'"follow_face": the head {sex} {least[1]} comes within {least[0] * 1000:.0f} mm of the hard part')
+    print(f"    hard piece: {int(soft.sum())} of {len(P)} verts follow the face; every crown is at least {least[0] * 1000:.0f} mm inside")
+    return names, np.round(D, 6).reshape(-1).tolist()
+
+
+def shapes_for(cfg, Vflat, sex, tris=None):
+    """The per-face shapes of a head piece, by its pack.json "follow_face" (true, "smooth", {"soft": ...}, or none: a hat)."""
     f = cfg.get("follow_face")
+    if isinstance(f, dict):
+        return face_shapes_hard(Vflat, sex, f, tris)
     return (face_shapes_smooth if f == "smooth" else face_shapes if f else head_shapes)(Vflat, sex)
 
 

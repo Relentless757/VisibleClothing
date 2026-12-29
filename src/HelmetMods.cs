@@ -20,15 +20,22 @@ namespace VisibleClothing
     /// - A helmet can have a part that gives way to the mod (the ghillie hood's balaclava and goggles): its property class
     ///   VisibleClothingMasked lists the helmet mesh's vertices to drop, per sex ("male" = "35959:" + base64 bitmask,
     ///   made by tools/make_mod.py from pack.json "under_mask").
+    /// - A helmet can also have a part that shows only with the mod: a visor modeled twice, down and up. The class
+    ///   VisibleClothingUnmasked lists the vertices to drop while no mask is on ("only_with_mask"). Such a helmet's visor also
+    ///   goes up for the GP-9 Gas Mask, which is worn beside the helmet (MetroMaskLink).
     /// </summary>
     public static class HelmetMods
     {
         public const string MaskedClass = "VisibleClothingMasked";
+        /// <summary>The other way around: dropped while no mask is on (a visor in its raised position).</summary>
+        public const string UnmaskedClass = "VisibleClothingUnmasked";
         const string HeadPart = "head";
 
         /// <summary>For the character setupEquipment is building: the drawn mod's model, or null.</summary>
         static SDCSUtils.SlotData mod;
-        /// <summary>The model of the helmet drawn with it, and that model's head part once the game has loaded it.</summary>
+        /// <summary>A mask is on the face: that mod, or a GP-9 with a helmet that has a visor.</summary>
+        static bool covered;
+        /// <summary>The model of the helmet being drawn, and that model's head part once the game has loaded it.</summary>
         static SDCSUtils.SlotData helmet;
         static ItemClass helmetClass;
         static GameObject helmetPart;
@@ -58,6 +65,7 @@ namespace VisibleClothing
         public static void Clear()
         {
             mod = helmet = null;
+            covered = false;
             helmetClass = null;
             helmetPart = null;
         }
@@ -67,8 +75,13 @@ namespace VisibleClothing
         public static void Find(EntityAlive entity, Equipment eq, ItemClass drawn)
         {
             Clear();
+            if (drawn?.SDCSData == null)
+                return;
+            helmet = drawn.SDCSData;
+            helmetClass = drawn;
+            covered = HasVisor(drawn) && MetroMaskLink.Gp9On(entity);
             ItemValue worn = eq.GetSlotItem((int)EquipmentSlots.Head);
-            if (drawn?.SDCSData == null || worn == null || worn.IsEmpty())
+            if (worn == null || worn.IsEmpty())
                 return;
             for (int i = 0, n = Count(worn); i < n; i++)
             {
@@ -79,27 +92,64 @@ namespace VisibleClothing
                     || !drawn.HasAnyTags(m.InstallableTags) || MetroMaskLink.Off(entity, iv))
                     continue;
                 mod = m.SDCSData;
-                helmet = drawn.SDCSData;
-                helmetClass = drawn;
+                covered = true;
                 return;
             }
         }
 
-        /// <summary>setupEquipmentSlot found the model part for an item: remember the helmet's.</summary>
+        /// <summary>This helmet has a visor that is up while a mask is on.</summary>
+        public static bool HasVisor(ItemClass item) =>
+            item?.Properties != null && item.Properties.Classes.TryGetValue(UnmaskedClass, out DynamicProperties dp) && dp != null;
+
+        /// <summary>The helmet of the character being built has one.</summary>
+        public static bool Visor => HasVisor(helmetClass);
+
+        /// <summary>setupEquipmentSlot found the model part for an item: remember the helmet's. Without a character behind it (the
+        /// game's setupEquipment for a list of models: profile preview, other mods' item views and portraits) Find wasn't asked:
+        /// a helmet with a visor is then shown as worn without a mask.</summary>
         public static void SlotLoaded(SDCSUtils.SlotData item, Transform part)
         {
-            if (mod != null && part != null && item == helmet)
+            if (part == null)
+                return;
+            if (helmet == null)
+            {
+                helmetClass = VisorHelmet(item);
+                covered = false;
+                helmetPart = helmetClass != null ? part.gameObject : null;
+            }
+            else if (item == helmet)
                 helmetPart = part.gameObject;
         }
 
-        /// <summary>A gear part was put on the character: drop what the mod covers, if this is the helmet.</summary>
+        static readonly Dictionary<string, ItemClass> visorHelmets = new Dictionary<string, ItemClass>();
+        static ItemClass[] visorHelmetsFor;
+
+        /// <summary>The item with this model, if it is a helmet with a visor, or null.</summary>
+        static ItemClass VisorHelmet(SDCSUtils.SlotData model)
+        {
+            if (model?.PrefabName == null)
+                return null;
+            if (visorHelmetsFor != ItemClass.list)     // items were reloaded
+            {
+                visorHelmetsFor = ItemClass.list;
+                visorHelmets.Clear();
+                if (ItemClass.list != null)
+                    foreach (ItemClass ic in ItemClass.list)
+                        if (ic?.SDCSData?.PrefabName != null && HasVisor(ic))
+                            visorHelmets[ic.SDCSData.PrefabName] = ic;
+            }
+            return visorHelmets.TryGetValue(model.PrefabName, out ItemClass found) ? found : null;
+        }
+
+        /// <summary>A gear part was put on the character: if this is the helmet, drop what the mask covers, or what only
+        /// shows with a mask.</summary>
         public static void Stitched(GameObject source, GameObject part)
         {
-            if (mod == null || part == null || helmetPart == null || source != helmetPart)
+            if (part == null || helmetPart == null || source != helmetPart)
                 return;
             helmetPart = null;
             string sex = SDCSUtils.tmpArchetype != null && !SDCSUtils.tmpArchetype.IsMale ? "female" : "male";
-            SkinCover.Mask mask = MaskFor(helmetClass, sex);
+            SkinCover.Mask mask = MaskFor(helmetClass, covered ? MaskedClass : UnmaskedClass, sex);
             if (mask == null)
                 return;
             string what = helmetClass.GetItemName() + " (" + sex + ")";
@@ -109,19 +159,19 @@ namespace VisibleClothing
                 SkinCover.Trim(smr, mask, what);
         }
 
-        static SkinCover.Mask MaskFor(ItemClass item, string sex)
+        static SkinCover.Mask MaskFor(ItemClass item, string cls, string sex)
         {
             if (maskedFor != ItemClass.list)   // items were reloaded
             {
                 maskedFor = ItemClass.list;
                 masked.Clear();
             }
-            string key = item.GetItemName() + "|" + sex;
+            string key = item.GetItemName() + "|" + cls + "|" + sex;
             if (masked.TryGetValue(key, out SkinCover.Mask m))
                 return m;
-            if (item.Properties != null && item.Properties.Classes.TryGetValue(MaskedClass, out DynamicProperties dp)
+            if (item.Properties != null && item.Properties.Classes.TryGetValue(cls, out DynamicProperties dp)
                 && dp != null && dp.Values.TryGetValue(sex, out string v))
-                m = SkinCover.Parse(v, item.GetItemName(), MaskedClass, sex);
+                m = SkinCover.Parse(v, item.GetItemName(), cls, sex);
             masked[key] = m;
             return m;
         }
