@@ -16,6 +16,7 @@ namespace VisibleClothing
                 new Harmony("elisk.visibleclothing").PatchAll(Assembly.GetExecutingAssembly());
                 Log.Out("[VisibleClothing] patched SDCSUtils.setupEquipment / Stitch");
                 GearDyes.Init(_modInstance);
+                MetroMaskLink.Init();
             }
             catch (Exception e)
             {
@@ -162,7 +163,7 @@ namespace VisibleClothing
                         mask |= 1 << (ClothingOffset + k);
                 SuppressedEq = eq;
                 Suppressed = mask;
-                HelmetMods.Find(eq, DrawnArmor(eq, (int)EquipmentSlots.Head, _ignoreDlcEntitlements, useTempCosmetics));
+                HelmetMods.Find(entity, eq, DrawnArmor(eq, (int)EquipmentSlots.Head, _ignoreDlcEntitlements, useTempCosmetics));
             }
             catch (Exception e)
             {
@@ -180,6 +181,14 @@ namespace VisibleClothing
             catch (Exception e)
             {
                 Log.Warning("[VisibleClothing] drawing the helmet mod failed: " + (e.InnerException ?? e).Message);
+            }
+            try
+            {
+                MetroMaskLink.Watch(_rig, entity, isUI);
+            }
+            catch (Exception e)
+            {
+                Log.Warning("[VisibleClothing] watching the gas mask's switch failed: " + e.Message);
             }
             try
             {
@@ -252,8 +261,10 @@ namespace VisibleClothing
     /// An item with the property class VisibleClothingSkin lists, per sex and base part, the vertices its garment fully
     /// encloses ("male_body" = "3314:" + base64 bitmask, made by tools/skin_cover.py). After setupEquipment, the base
     /// parts of the rig get a copy of their mesh without the triangles whose three vertices are all hidden by the
-    /// drawn items together. The copy is named with MeshMorph's prefix, so DestroyViz frees it on the next rebuild; the
-    /// game's shared mesh is never changed.
+    /// drawn items together. The game's shared mesh is never changed. The copy must not be named with MeshMorph's prefix,
+    /// though the game would then free it for us: a mod that copies the drawn mesh keeps the name, and the game destroys
+    /// that copy too. TacticalSmartWatch puts its last sleeve fit back on after a rebuild; the body was then left without a
+    /// mesh, and the next rebuild threw a null reference. So the copies are kept in a list and freed here.
     /// </summary>
     public static class SkinCover
     {
@@ -331,6 +342,7 @@ namespace VisibleClothing
 
         public static void Apply(GameObject rig)
         {
+            FreeCopies();
             Archetype arch = SDCSUtils.tmpArchetype;
             if (rig == null || arch?.Equipment == null || arch.Equipment.Count == 0)
                 return;
@@ -380,6 +392,32 @@ namespace VisibleClothing
             }
         }
 
+        /// <summary>The copies made here, with the renderer each was made for.</summary>
+        static readonly List<KeyValuePair<SkinnedMeshRenderer, Mesh>> copies = new List<KeyValuePair<SkinnedMeshRenderer, Mesh>>();
+
+        /// <summary>Is this mesh the copy made here for this renderer?</summary>
+        public static bool Owns(SkinnedMeshRenderer smr, Mesh mesh)
+        {
+            foreach (KeyValuePair<SkinnedMeshRenderer, Mesh> c in copies)
+                if (c.Value == mesh && c.Key == smr)
+                    return true;
+            return false;
+        }
+
+        /// <summary>Frees the copies whose character part is gone. Not while the part is there, even if it shows another
+        /// mesh: a mod may have put its own on it and put ours back later.</summary>
+        static void FreeCopies()
+        {
+            for (int i = copies.Count - 1; i >= 0; i--)
+            {
+                if (copies[i].Key != null)
+                    continue;
+                if (copies[i].Value != null)
+                    UnityEngine.Object.Destroy(copies[i].Value);
+                copies.RemoveAt(i);
+            }
+        }
+
         /// <summary>Gives the renderer a copy of its mesh without the triangles whose vertices are all in the mask.</summary>
         public static void Trim(SkinnedMeshRenderer smr, Mask mask, string what)
         {
@@ -395,7 +433,7 @@ namespace VisibleClothing
                 return;
             }
             byte[] b = mask.Bits;
-            bool own = MeshMorph.IsInstance(src);   // already a per-character copy (an earlier trim, or a morph)
+            bool own = MeshMorph.IsInstance(src) || Owns(smr, src);   // already a per-character copy (a morph, or an earlier trim)
             Mesh dst = null;
             for (int s = 0; s < src.subMeshCount; s++)
             {
@@ -418,13 +456,16 @@ namespace VisibleClothing
                 {
                     dst = own ? src : UnityEngine.Object.Instantiate(src);
                     if (!own)
-                        dst.name = MeshMorph.cMeshPrefix + "VC-" + src.name;
+                        dst.name = "VC-" + src.name;
                 }
                 Array.Resize(ref tris, k);
                 dst.SetTriangles(tris, s, false);
             }
             if (dst != null && dst != src)
+            {
                 smr.sharedMesh = dst;
+                copies.Add(new KeyValuePair<SkinnedMeshRenderer, Mesh>(smr, dst));
+            }
         }
     }
 
@@ -847,7 +888,7 @@ namespace VisibleClothing
                     Mesh m = smr.sharedMesh;
                     if (!Usable(m))
                         continue;
-                    bool own = MeshMorph.IsInstance(m);     // this character's own copy
+                    bool own = MeshMorph.IsInstance(m) || SkinCover.Owns(smr, m);     // this character's own copy
                     Mesh arms = own ? m : null;
                     if (!own && bareArms.TryGetValue(m, out arms) && arms != null)
                     {                   // used before: whatever a mod did to it meanwhile (a wrist pulled in under a watch) starts afresh

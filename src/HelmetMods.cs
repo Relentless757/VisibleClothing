@@ -33,10 +33,12 @@ namespace VisibleClothing
         static ItemClass helmetClass;
         static GameObject helmetPart;
 
-        // ItemValue's installed mods: a field (V3.2) or a method (V3.3+)
+        // ItemValue's installed mods: a field (V3.2) or a method (V3.3+). Delegates: with the GP-9 Gas Mask they are asked every frame
         static readonly FieldInfo modsField = typeof(ItemValue).GetField("Modifications", AccessTools.all);
-        static readonly MethodInfo modCount = AccessTools.PropertyGetter(typeof(ItemValue), "ModificationCount");
-        static readonly MethodInfo modAt = AccessTools.Method(typeof(ItemValue), "GetModification", new[] { typeof(int) });
+        static readonly Func<ItemValue, int> modCount = (Func<ItemValue, int>)AccessTools.PropertyGetter(typeof(ItemValue), "ModificationCount")
+            ?.CreateDelegate(typeof(Func<ItemValue, int>));
+        static readonly Func<ItemValue, int, ItemValue> modAt = (Func<ItemValue, int, ItemValue>)AccessTools.Method(typeof(ItemValue), "GetModification", new[] { typeof(int) })
+            ?.CreateDelegate(typeof(Func<ItemValue, int, ItemValue>));
 
         static readonly MethodInfo slotMethod = AccessTools.Method(typeof(SDCSUtils), "setupEquipmentSlot", new[]
         {
@@ -47,21 +49,11 @@ namespace VisibleClothing
         static readonly Dictionary<string, SkinCover.Mask> masked = new Dictionary<string, SkinCover.Mask>();
         static ItemClass[] maskedFor;
 
-        static IEnumerable<ItemValue> Installed(ItemValue item)
-        {
-            if (modsField != null)
-            {
-                if (modsField.GetValue(item) is ItemValue[] all)
-                    foreach (ItemValue m in all)
-                        yield return m;
-            }
-            else if (modCount != null && modAt != null)
-            {
-                int n = (int)modCount.Invoke(item, null);
-                for (int i = 0; i < n; i++)
-                    yield return (ItemValue)modAt.Invoke(item, new object[] { i });
-            }
-        }
+        /// <summary>How many mod slots the item has.</summary>
+        public static int Count(ItemValue item) => modsField != null ? (modsField.GetValue(item) as ItemValue[])?.Length ?? 0 : modCount == null || modAt == null ? 0 : modCount(item);
+
+        /// <summary>The mod in slot i, null or empty if there is none.</summary>
+        public static ItemValue At(ItemValue item, int i) => modsField != null ? ((ItemValue[])modsField.GetValue(item))[i] : modAt(item, i);
 
         public static void Clear()
         {
@@ -72,18 +64,19 @@ namespace VisibleClothing
 
         /// <summary>Before the character is built: which mod to draw, if any. drawn = the item the game will draw in the
         /// head slot (the helmet, or the cosmetic worn over it), null for none.</summary>
-        public static void Find(Equipment eq, ItemClass drawn)
+        public static void Find(EntityAlive entity, Equipment eq, ItemClass drawn)
         {
             Clear();
             ItemValue worn = eq.GetSlotItem((int)EquipmentSlots.Head);
             if (drawn?.SDCSData == null || worn == null || worn.IsEmpty())
                 return;
-            foreach (ItemValue iv in Installed(worn))
+            for (int i = 0, n = Count(worn); i < n; i++)
             {
+                ItemValue iv = At(worn, i);
                 if (iv == null || iv.IsEmpty() || !(iv.ItemClass is ItemClassModifier m) || m.SDCSData == null)
                     continue;
                 if (!HeadPart.Equals(m.SDCSData.PartName, StringComparison.OrdinalIgnoreCase)
-                    || !drawn.HasAnyTags(m.InstallableTags))
+                    || !drawn.HasAnyTags(m.InstallableTags) || MetroMaskLink.Off(entity, iv))
                     continue;
                 mod = m.SDCSData;
                 helmet = drawn.SDCSData;

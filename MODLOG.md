@@ -993,3 +993,29 @@ resistance(military being best, Scavenger worst.)."
   the installed 3.5 copy, except the Armor Pack's README.txt: it now warns to destroy the gas masks before removing the pack (`readme` in packs/combined.json, tools/combine_packs.py). Texts: `release/`, `packs/release/`; made by `_work/nexus_texts.py`, zips by `_work/nexus_zip.py`.
 - DLL compiled against 3.2, 3.4 and 3.5: same bytes.
 - combine_packs.py calls the camos stale now (file times only): run `python tools/build_camos.py packs/Camos` before the next combine. Upload = the user's.
+
+## 2026-12-26: Visible Clothing 1.11.2: null reference together with Tactical Smart Watch
+
+- Found while looking into a player's report (a null reference in `SDCSUtils.CreateVizTP` when clicking dye colors). That report could NOT be reproduced and is a different error;
+  the user asked the player for details.
+- Cause: `SkinCover.Trim` named the body's trimmed copy "MeshMorph-VC-<mesh>" so that `DestroyViz` frees it (supersedes the note further up). The watch (1.0.1 and 1.0.2, option
+  `AutoCinchSleevesAndGloves`) copies the drawn mesh and keeps the name, so the game destroyed the watch's copy as well. When the player enters the world the body is rebuilt and the
+  watch puts its last fit back on: the first-person body had no mesh for about 40 frames, and a rebuild in that time threw in `MeshMorph.IsInstance`. In third person it never recovered.
+- Fix: the copy is called "VC-<mesh>"; the copies are kept in a list and freed when the part is gone (`SkinCover.FreeCopies`, at every rebuild).
+- Tested in the private 3.5 copy: a character saved in the RIOT set, first actions right after spawning. 1.11.1: 3 errors with watch 1.0.1 and with 1.0.2. 1.11.2: none with either, none without the
+  watch; dyes, view changes, undressing; no copies left over. Opus 5.6 review: no blocking problems, its one suggestion is in.
+- Test trap: a test character saved without a head variant has no head and no eyes, and removing mods from a test world scrambles the saved equipment ("EndOfStreamException", stuck at spawning).
+- DEPLOYED to 3.5 on 2026-12-26 18:12 (user: "Deploy"): 9 files, DLL 20be9892, identical to the build. Backup of 1.11.1: `_backup_VisibleClothing/20261226_181241`. Not tested by the user yet, not committed.
+
+## 2026-12-29: gas masks work with Brotteil's GP-9 Gas Mask (Visible Clothing 1.12.0, Armor Pack 1.7.0, Gas Masks 0.3.0)
+
+- User: "A user asked if the gas masks in my armor pack can work similar to the Metro Gas mask when it is installed. I've already received permission from that mods author if you
+  find more than XML work is needed." It did: that mod's DLL looks for its own item by name. Everything in it goes through `MetroMask.WornMask`, so a postfix there is the core.
+- `src/MetroMaskLink.cs` (new), `HelmetMods` (delegates instead of reflection; a mask that is off isn't drawn), `tools/make_mod.py` `metro_xml`, `packs/GasMasks`.
+- Traps: `ItemValue.Quality` is a field in 3.2 and a property from 3.3 on (compiled in, it threw on every hit). An installed mod's effects also count for the helmet: DegradationMax
+  needs a tag only the mask has. The radial menu marks only the player's stats as changed, which carry no worn items: `bPlayerEquipmentChanged` has to be set for other players.
+- Tested in the private 3.5 copy (all three masks): on/off, filter change from the menu and the toolbelt, draining in the Burnt Forest, choking, cracks, shattering, repair offered, both masks at
+  once, saved while on, first-person animations next to the GP-9's, one equipment packet per switch (read back: right). Without the GP-9 mod: as before. NOT tested: two real players.
+- Same DLL bytes compiled against 3.2, 3.4 and 3.5 (b3d3ad8b). Opus 5.6 review in two rounds, findings fixed and retested.
+- UPDATED THE PARKED COPIES on 2026-12-29 13:40 (user: "Update parked copies"): `3.5\Parked Mods\Clothing testing\VisibleClothing` 1.12.0 and `VisibleClothing_ElisksArmorPack` 1.7.0,
+  identical to the builds. The replaced files: `3.5\_backup_VisibleClothing\20261229_134053_parked`. Not in `Mods`, not tested by the user (t32), not committed.

@@ -105,6 +105,7 @@ def modifiers_xml(items):
                    "installable_tags": "gasMaskHelmet",   // item tags it can be installed in (armor_set "tags")
                    "modifier_tags": "gasMask",            // one mod per tag in an item
                    "radiation_resist": [75, 79, 83, 87, 91, 95],   // percent at quality 1 to 6, optional
+                   "metro_mask": "text",                  // works as a mask of the GP-9 Gas Mask mod too, see metro_xml()
                    "properties": {...}}                   // more item properties
     The model is the item's SDCS class, as for clothing. radiation_resist writes the game's own stat
     (ElementalDamageResist, tag radiation; Visible Clothing makes it work on radiation buffs, src/RadiationResist.cs)
@@ -136,7 +137,58 @@ def modifiers_xml(items):
                     f'\t\t\t\t<display_value name="dRadiationResist" value="{",".join(f"{x / 100:g}" for x in r)}" {q}/>',
                     "\t\t\t</effect_group>"]
         out.append("\t\t</item_modifier>")
-    return "\n".join(out + ["\t</append>", "</configs>"]) + "\n"
+    return "\n".join(out + ["\t</append>"] + metro_xml(items) + ["</configs>"]) + "\n"
+
+
+METRO_VC = "1.12.0"      # the first Visible Clothing that knows the GP-9 Gas Mask mod (src/MetroMaskLink.cs)
+METRO_IF = f"\t<if cond=\"mod_loaded('MetroGasMask') and mod_version('VisibleClothing') &gt;= version({METRO_VC.replace('.', ',')})\">"
+
+
+def metro_xml(items):
+    """Helmet mods with "metro_mask" work like Brotteil's GP-9 Gas Mask when that mod is installed: put on and taken off in the
+    radial menu (hold F), a filter that runs out, a visor that cracks. Its DLL does the work, with the actions its own mask has;
+    Visible Clothing tells it about masks in helmets (the property MetroMask). Without that mod nothing changes.
+    "metro_mask" is the text added to the description. The visor's 50 hits are for the mask alone: an installed mod's effects also
+    count for the helmet, so they are tied to a tag only the mask has. Radiation is only kept out while
+    this mask is on, with a filter that has air left and a visor that isn't shattered."""
+    out = []
+    for it in items:
+        m = it["modifier"]
+        if not m.get("metro_mask"):
+            continue
+        x = f"/item_modifiers/item_modifier[@name='{it['game_item']}']"
+        act = lambda trigger, mode, sound="": f'\t\t\t\t<triggered_effect trigger="{trigger}" action="MetroMask, MetroGasMask" mode="{mode}"' + \
+            (f' sound="{sound}"' if sound else "") + "/>"
+        out += [f'\t\t<set xpath="{x}/property[@name=\'DescriptionKey\']/@value">{it["game_item"]}MetroDesc</set>',
+                f'\t\t<append xpath="{x}">',
+                '\t\t\t<property name="MetroMask" value="true"/>',
+                '\t\t\t<property name="Tags" value="vcGasMask"/>',
+                '\t\t\t<property name="RepairTools" value="resourceRepairKit"/>',
+                '\t\t\t<property name="DegradationBreaksAfter" value="false"/>',
+                '\t\t\t<effect_group tiered="false">',
+                '\t\t\t\t<passive_effect name="DegradationMax" operation="base_set" value="50" tags="vcGasMask"/>',
+                act("onSelfItemActivate", "on", "metroMaskOn"), act("onSelfItemDeactivate", "off", "metroMaskOff"),
+                act("onSelfEquipStart", "equip"), act("onSelfEquipStop", "unequip"),
+                "\t\t\t</effect_group>",
+                '\t\t\t<effect_group>',
+                '\t\t\t\t<display_value name="dMetroFramingResist" value=".1,.2,.3,.4,.5,.6" tier="1,2,3,4,5,6"/>',
+                "\t\t\t</effect_group>", "\t\t</append>"]
+        if m.get("radiation_resist"):
+            out += [f'\t\t<append xpath="{x}/effect_group[passive_effect/@name=\'ElementalDamageResist\']">',
+                    '\t\t\t<requirement name="IsItemActive"/>',
+                    '\t\t\t<requirement name="CVarCompare" cvar="$MetroFilter" operation="GT" value="0"/>',
+                    '\t\t\t<requirement name="CVarCompare" cvar="$MetroMaskBroken" operation="LT" value="1"/>', "\t\t</append>"]
+    return ["\t<!-- Brotteil's GP-9 Gas Mask: these masks use its filters -->", "\t<conditional>", METRO_IF] + out + \
+        ["\t</if>", "\t</conditional>"] if out else []
+
+
+def metro_items_xml():
+    """items.xml for a pack of nothing but helmet mods: its filters can also be used from the toolbelt with such a mask."""
+    return "\n".join(["<configs>", "\t<!-- Brotteil's GP-9 Gas Mask: a filter fits a gas mask in the helmet too, not only the GP-9 -->",
+                      "\t<conditional>", METRO_IF,
+                      "\t\t<setattribute xpath=\"/items/item[@name='metroFilter']//requirement[@name='WornItems' and @tags='metroMask']\" "
+                      "name=\"name\">WearsGasMask, VisibleClothing</setattribute>",
+                      "\t</if>", "\t</conditional>", "</configs>"]) + "\n"
 
 
 def gears_xml(gears, items):
@@ -257,6 +309,8 @@ def localization(items):
         rows.append(f"{it['game_item']},{kind},,,{esc(new.get('name', it['game_item']))}")
         if new.get("description"):
             rows.append(f"{it['game_item']}Desc,{kind},,,{esc(new['description'])}")
+        if new.get("metro_mask"):
+            rows.append(f"{it['game_item']}MetroDesc,{kind},,,{esc(new['description'] + chr(10) * 2 + new['metro_mask'])}")
     for key, text in (P.get("localization") or {}).items():     # texts of the pack's own Config files
         rows.append(f"{key},ui_display,Item stat,,,{esc(text)}")
     if AS:
@@ -292,6 +346,11 @@ def main():
     wear = [it for it in drawn if not it.get("modifier")]
     if wear or gears:
         open(os.path.join(DIST, "Config", "items.xml"), "w", encoding="utf-8").write(items_xml(wear, gears, its))
+    metro = any(it["modifier"].get("metro_mask") for it in mods)
+    if metro and (wear or gears):
+        sys.exit("metro_mask: a pack with worn items too needs metro_items_xml() merged into items_xml()")
+    if metro:
+        open(os.path.join(DIST, "Config", "items.xml"), "w", encoding="utf-8").write(metro_items_xml())
     if mods:
         open(os.path.join(DIST, "Config", "item_modifiers.xml"), "w", encoding="utf-8").write(modifiers_xml(mods))
     loc = localization(drawn)

@@ -198,6 +198,10 @@ pack.json `"localization": {"key": "English text"}`.
 that inventory or container). Tell players to get rid of every such mod before they remove the pack or go back to a
 version without it.
 
+`"metro_mask": "<text>"` in the `modifier` block (Visible Clothing 1.12.0+) makes the mod work as a mask of Brotteil's GP-9 Gas Mask when that mod
+is installed: on and off in the radial menu, filters, a visor that cracks. The text is added to the description. See `metro_xml()` in
+`tools/make_mod.py`.
+
 **Armor sets.** With an `armor_set` block the items become vanilla-style **armor** (armor slots, stats, mod slots,
 quality, a full-set bonus, crafting, loot and traders) instead of clothing; models and fitting are unchanged. The class
 base stats and recipes are copied from the vanilla piece of the same slot in *your* game (`GAME_DIR`): light =
