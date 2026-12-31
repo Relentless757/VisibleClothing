@@ -1035,3 +1035,8 @@ resistance(military being best, Scavenger worst.)."
   Fixed in `HelmetMods.SlotLoaded` (such a helmet counts as worn without a mask) and retested (11496 of 13356 triangles, no raised visor). Its two notes on the build tools are in as well.
 - UPDATED THE PARKED COPIES on 2026-12-29 14:37 (user: "Update parked copies"): `3.5\Parked Mods\Clothing testing`, both identical to the builds. The 12 replaced files: `3.5\_backup_VisibleClothing\20261229_143739_parked`.
   Not in `Mods`, not tested by the user (t33).
+
+## 2026-12-30: Nexus release files: Visible Clothing 1.13.0, Elisk's Armor Pack 1.8.0
+
+- User: "Can you prepare the nexus release for Visible Clothing and the armor pack?" Zips in `My Mods\Nexus Upload Safe`: `VisibleClothing_v1.13.0.zip` (9 files), `ElisksArmorPack_v1.8.0.zip` (44 files); every file equals
+  the parked 3.5 copy. Texts: `release/`, `packs/release/` (changes since 1.11.1 / 1.6.1); made by `_work/nexus_texts_1.13.0.py`, zips by `_work/nexus_zip_1.13.0.py`. Biome Gear 0.3.1 unchanged. Upload = the user's.

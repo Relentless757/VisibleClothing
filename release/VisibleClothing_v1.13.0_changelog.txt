@@ -1,0 +1,10 @@
+Visible Clothing: changes since 1.11.1
+
+Version 1.13.0
+- Helmets can have a visor that goes up by itself while a gas mask is on. The Riot Control Helmet in Elisk's Armor Pack 1.8.0 uses this.
+
+Version 1.12.0
+- Works with Brotteil's GP-9 Gas Mask mod: the gas masks from Elisk's Armor Pack (1.7.0 or newer) then work like the GP-9, with filters, a visor that cracks and first-person animations. Without that mod nothing changes.
+
+Version 1.11.2
+- Fixed errors and a missing body when used together with Tactical Smart Watch.
